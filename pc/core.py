@@ -3,7 +3,7 @@ import asyncio, ctypes, datetime, hashlib, hmac, io, ipaddress, json, os, re, se
 import urllib.request, webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from aiohttp import web, WSMsgType
-import accounts, ai
+import accounts, ai, auth
 
 HTTPS_PORT, HTTP_PORT = 8443, 8080
 IS_WIN = sys.platform == "win32"
@@ -104,7 +104,9 @@ def vk_press(codes):
 
 
 def tv_press(name):
-    if name in TV_SITES:
+    if name == "closetab":
+        vk_press([VK["ctrl"], ord("W")])
+    elif name in TV_SITES:
         webbrowser.open(TV_SITES[name])
     elif name in TV_KEYS:
         vk_press([TV_KEYS[name]])
@@ -365,6 +367,8 @@ class State:
         self.code_fails = 0
         self.sessions = {}    # ws -> account name (signed-in connections only)
         self.accounts = accounts.Accounts(os.path.dirname(os.path.abspath(self.path)))
+        self.codes = auth.Codes()
+        self.google_flows = {}   # device id -> {"id", "code", "url"}
         self.remote_url, self.remote_status = "", "Off"
         self.tunnel_proc = None
         self.publish_ok = None
@@ -462,6 +466,100 @@ class State:
     def remove_account(self, name):
         self.accounts.remove(name)
         self.end_account(name)
+
+    # --- proven email addresses
+    def methods(self):
+        return auth.methods(self.settings)
+
+    def need_verified(self):
+        return any(self.methods().values())
+
+    def tell_device(self, did, message):
+        if self.loop:
+            with self.lock:
+                live = list(self.online.get(did, ()))
+            for w in live:
+                asyncio.run_coroutine_threadsafe(w.send_json(message), self.loop)
+
+    def google_begin(self, did, device):
+        """Blocking. Starts Google sign-in; a background thread finishes it even if the phone leaves the app."""
+        settings = dict(self.settings)
+        start = auth.google_start(settings)
+        flow = {"id": secrets.token_hex(8), "code": str(start["user_code"]), "url": start["verification_url"]}
+        self.google_flows[did] = flow
+
+        def mine():
+            return self.google_flows.get(did, {}).get("id") == flow["id"] and did in self.devices
+
+        def wait():
+            try:
+                email = auth.google_wait(settings, start, mine)
+                if not email or not mine():
+                    return
+                self.google_flows.pop(did, None)
+                if not self.accounts.add_verified(email):
+                    self.tell_device(did, {"t": "login", "ok": False, "why": "blocked"})
+                    return
+                with self.lock:
+                    self.devices[did]["user"] = email
+                    self.save()
+                    for w in self.online.get(did, ()):
+                        self.sessions[w] = email
+                self.accounts.log(email, device, "signed in with Google")
+                self.tell_device(did, {"t": "login", "ok": True, "user": email})
+            except Exception as e:
+                if mine():
+                    self.google_flows.pop(did, None)
+                    self.accounts.log(None, device, f"Google sign-in failed: {e}")
+                    self.tell_device(did, {"t": "login", "ok": False, "why": "google", "detail": str(e)[:200]})
+
+        threading.Thread(target=wait, daemon=True).start()
+        return flow
+
+    def login(self, did, device, name, password, create):
+        """Blocking. Returns the reply to send; signing in itself is done by the caller."""
+        verify, name = self.methods(), name.strip()
+        if not any(verify.values()):
+            ok, info = self.accounts.sign_in(name, password, create, did)
+            return {"ok": True, "user": info} if ok else {"ok": False, "why": info}
+        if not auth.is_email(name):
+            return {"ok": False, "why": "bademail"}
+        email = name.lower()
+        user = self.accounts.get(email)
+        if not create:
+            ok, info = self.accounts.sign_in(email, password, False, did)
+            if ok and not self.accounts.active(info, True):
+                return {"ok": False, "why": "unverified"}
+            return {"ok": True, "user": info} if ok else {"ok": False, "why": info}
+        if not verify["email"]:
+            return {"ok": False, "why": "use_google"}
+        if not 6 <= len(password) <= 128:
+            return {"ok": False, "why": "badpass"}
+        if user and user.get("verified") and user.get("hash"):
+            return {"ok": False, "why": "taken"}
+        if user and user["blocked"]:
+            return {"ok": False, "why": "blocked"}
+        salt, hashed = self.accounts.new_password(password)
+        code = self.codes.start(did, email, salt, hashed)
+        if not code:
+            return {"ok": False, "why": "wait"}
+        try:
+            auth.send_mail(self.settings, email, "Your PhoneLink code",
+                           f"Your PhoneLink code is {code}\n\nIt works for 10 minutes. "
+                           f"Device: {device}\nIf you did not ask for this, ignore this email.")
+        except Exception as e:
+            self.codes.cancel(did)
+            self.accounts.log(None, device, f"could not send email: {e}")
+            return {"ok": False, "why": "mailfail"}
+        return {"ok": False, "why": "code_sent", "email": email}
+
+    def confirm_code(self, did, code):
+        data, why = self.codes.check(did, code.strip())
+        if why:
+            return {"ok": False, "why": why}
+        if not self.accounts.add_verified(data["email"], data["salt"], data["hash"]):
+            return {"ok": False, "why": "blocked"}
+        return {"ok": True, "user": data["email"]}
 
     # --- pairing code
     def new_code(self):
@@ -628,12 +726,14 @@ def make_app(S):
         S.connect(did, ws)
         device = S.devices[did]["name"]
         user = S.devices[did].get("user")
-        if user and S.accounts.active(user):
+        if user and S.accounts.active(user, S.need_verified()):
             S.sign_in(did, ws, user)
         else:
             user = None
         S.accounts.log(user, device, "connected")
-        await ws.send_json({"t": "auth", "ok": True, "pc": HOST, "gamepad": pad is not None, "user": user})
+        await ws.send_json({"t": "auth", "ok": True, "pc": HOST, "gamepad": pad is not None, "user": user,
+                            "methods": S.methods(), "pending": None if user else S.codes.email_for(did),
+                            "google": None if user else S.google_flows.get(did)})
         stream = ScreenStream()
         screen_task = ai_task = None
         pending = None          # (id, steps) waiting for the person to tap Run
@@ -660,7 +760,7 @@ def make_app(S):
 
         async def make_plan(q, n):
             nonlocal pending
-            say, steps, source = await asyncio.get_running_loop().run_in_executor(None, ai.plan, q)
+            say, steps, source = await asyncio.get_running_loop().run_in_executor(None, ai.plan, q, dict(S.settings))
             if not me() or ws.closed:
                 return
             pending = (n, steps) if steps else None
@@ -685,18 +785,28 @@ def make_app(S):
                 try:
                     m = json.loads(msg.data)
                     t = m.get("t")
-                    if t == "login":
+                    if t in ("login", "verify", "google"):
+                        loop = asyncio.get_running_loop()
                         try:
-                            ok, info = await asyncio.get_running_loop().run_in_executor(
-                                None, S.accounts.sign_in, str(m.get("u", ""))[:40], str(m.get("p", ""))[:200],
-                                bool(m.get("new")), did)
-                            if ok:
-                                S.sign_in(did, ws, info)
-                                S.accounts.log(info, device, "created account" if m.get("new") else "signed in")
-                                await ws.send_json({"t": "login", "ok": True, "user": info})
+                            if t == "google":
+                                if not S.methods()["google"]:
+                                    raise RuntimeError("Google sign-in is not set up on the PC")
+                                flow = await loop.run_in_executor(None, S.google_begin, did, device)
+                                await ws.send_json({"t": "google", "code": flow["code"], "url": flow["url"]})
+                                continue
+                            if t == "login":
+                                reply = await loop.run_in_executor(
+                                    None, S.login, did, device, str(m.get("u", ""))[:254],
+                                    str(m.get("p", ""))[:200], bool(m.get("new")))
                             else:
-                                S.accounts.log(str(m.get("u", ""))[:20], device, "sign-in failed: " + info)
-                                await ws.send_json({"t": "login", "ok": False, "why": info})
+                                reply = await loop.run_in_executor(None, S.confirm_code, did, str(m.get("code", ""))[:12])
+                            if reply["ok"]:
+                                S.sign_in(did, ws, reply["user"])
+                                S.google_flows.pop(did, None)
+                                S.accounts.log(reply["user"], device, "signed in")
+                            else:
+                                S.accounts.log(str(m.get("u", ""))[:60], device, "sign-in: " + reply["why"])
+                            await ws.send_json({"t": "login", **reply})
                         except Exception as e:      # tell the phone instead of leaving it waiting
                             why = f"{type(e).__name__}: {e}"[:200]
                             S.accounts.log(None, device, "sign-in error: " + why)

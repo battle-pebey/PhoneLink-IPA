@@ -1,5 +1,6 @@
 """Accounts stored on this PC, plus a log of who connected and what they started."""
 import hashlib, hmac, json, os, re, secrets, threading, time
+import auth
 
 NAME_RE = re.compile(r"[A-Za-z0-9_.-]{2,20}")
 ITERATIONS = 200_000
@@ -52,7 +53,7 @@ class Accounts:
         with self.lock:
             if self._locked("d:" + device) or self._locked("u:" + key):
                 return False, "locked"
-            if not NAME_RE.fullmatch(name):
+            if not (NAME_RE.fullmatch(name) or auth.is_email(name)):
                 return False, "badname"
             if not 6 <= len(password) <= 128:
                 return False, "badpass"
@@ -65,8 +66,8 @@ class Accounts:
                                           "blocked": False, "added": time.time(), "last_seen": time.time()}
                 self.save()
                 return True, name
-            salt = user["salt"] if user else "00" * 16
-            good = hmac.compare_digest(_hash(password, salt), user["hash"] if user else "")
+            salt = user.get("salt", "00" * 16) if user else "00" * 16
+            good = hmac.compare_digest(_hash(password, salt), user.get("hash", "") if user else "")
             if not good:
                 self._fail("d:" + device)
                 self._fail("u:" + key)
@@ -75,9 +76,30 @@ class Accounts:
                 return False, "blocked"
             return True, user["name"]
 
-    def active(self, name):
+    def active(self, name, need_verified=False):
         user = self.users.get((name or "").lower())
-        return bool(user and not user["blocked"])
+        return bool(user and not user["blocked"] and (user.get("verified") or not need_verified))
+
+    def get(self, name):
+        return self.users.get(name.strip().lower())
+
+    @staticmethod
+    def new_password(password):
+        salt = secrets.token_hex(16)
+        return salt, _hash(password, salt)
+
+    def add_verified(self, email, salt=None, hashed=None):
+        """Create or update an account whose email has just been proven. Returns False if blocked."""
+        with self.lock:
+            key = email.lower()
+            user = self.users.setdefault(key, {"name": key, "blocked": False, "added": time.time()})
+            if user["blocked"]:
+                return False
+            user.update(verified=True, last_seen=time.time())
+            if hashed:
+                user.update(salt=salt, hash=hashed)
+            self.save()
+            return True
 
     def touch(self, name):
         with self.lock:

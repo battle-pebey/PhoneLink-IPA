@@ -158,8 +158,26 @@ final class Model: ObservableObject {
     }
 }
 
+/// The app is landscape, except while the TV remote asks for portrait.
+final class Orientation: NSObject, UIApplicationDelegate {
+    static var mask: UIInterfaceOrientationMask = .landscape
+
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        Orientation.mask
+    }
+
+    static func set(portrait: Bool) {
+        mask = portrait ? .portrait : .landscape
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            scene.windows.first?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+        }
+    }
+}
+
 @main
 struct PhoneLinkApp: App {
+    @UIApplicationDelegateAdaptor(Orientation.self) private var orientation
     @StateObject private var model = Model()
     var body: some Scene {
         WindowGroup {
@@ -324,7 +342,7 @@ struct PhoneLinkWeb: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
         let uc = WKUserContentController()
-        for n in ["haptic", "changePC", "saveDev", "clearDev"] { uc.add(context.coordinator, name: n) }
+        for n in ["haptic", "changePC", "saveDev", "clearDev", "orient", "openURL"] { uc.add(context.coordinator, name: n) }
         // hand the saved pairing to the page before it runs (the address changes, the pairing doesn't)
         uc.addUserScript(WKUserScript(source: "window.__PL_DEV=\(Store.dev ?? "null");",
                                       injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -346,6 +364,7 @@ struct PhoneLinkWeb: UIViewRepresentable {
 
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
         coordinator.stopMotion()
+        Orientation.set(portrait: false)
         web.configuration.userContentController.removeAllScriptMessageHandlers()
     }
 
@@ -376,6 +395,15 @@ struct PhoneLinkWeb: UIViewRepresentable {
                 Store.dev = nil
             case "changePC":
                 DispatchQueue.main.async { self.parent.onForget() }
+            case "orient":
+                let portrait = (m.body as? String) == "portrait"
+                DispatchQueue.main.async { Orientation.set(portrait: portrait) }
+            case "openURL":
+                // only Google's own sign-in pages may be opened
+                if let s = m.body as? String, let u = URL(string: s), u.scheme == "https",
+                   let h = u.host, h == "google.com" || h.hasSuffix(".google.com") {
+                    DispatchQueue.main.async { UIApplication.shared.open(u) }
+                }
             default: break
             }
         }

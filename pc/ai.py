@@ -1,7 +1,10 @@
-"""AI control. Claude (through Claude Code already installed and signed in on this PC) only PROPOSES steps.
+"""AI control. The model (Ollama on this PC, Cloudflare Workers AI, or Claude Code) only PROPOSES steps.
 Nothing runs until the person taps Run on the phone, and only the step types below can ever run.
 PhoneLink never reads, stores or sends any Claude password, token or API key."""
-import json, os, re, shutil, subprocess, tempfile, urllib.parse
+import json, os, re, shutil, subprocess, tempfile, urllib.error, urllib.parse, urllib.request
+
+OLLAMA = "http://127.0.0.1:11434"
+CF_MODEL = "@cf/meta/llama-3.2-3b-instruct"
 
 APPS = {"notepad": "notepad.exe", "calculator": "calc.exe", "paint": "mspaint.exe",
         "explorer": "explorer.exe", "task manager": "taskmgr.exe"}
@@ -82,7 +85,7 @@ def parse_plan(text):
         raw = j.get("steps", [])
         say = str(j.get("say", ""))[:400]
     except (ValueError, AttributeError):
-        return "Claude's answer could not be read. Try again.", []
+        return "The AI's answer could not be read. Try again.", []
     if not isinstance(raw, list) or len(raw) > 12:
         return "The plan was too long or malformed, so nothing will run.", []
     steps = [valid_step(s) for s in raw]
@@ -95,6 +98,8 @@ def basic_plan(q):
     """Fixed commands that work with no AI at all. Returns None if not recognised."""
     t = q.strip()
     low = t.lower().rstrip(".!")
+    if low == "close tab":
+        return [{"do": "key", "name": "ctrl+w"}]
     words = {"play": "playpause", "pause": "playpause", "next": "next", "previous": "prev",
              "volume up": "volup", "volume down": "voldown", "mute": "mute"}
     if low in words:
@@ -132,8 +137,8 @@ def find_claude():
 def ask_claude(q):
     exe = find_claude()
     if not exe:
-        return ("Claude Code is not installed on the PC. These still work: open youtube, search ..., type ..., "
-                "press enter, play, mute, volume up."), []
+        return ("No AI is set up on the PC. Install Ollama (free) or add Cloudflare details in the SETUP tab. "
+                "These still work: open youtube, search ..., type ..., close tab, play, mute."), []
     # No tools, no MCP servers, no user customizations: Claude can only answer with text.
     cmd = [exe, "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config",
            "--safe-mode", "--no-session-persistence"]
@@ -158,10 +163,68 @@ def ask_claude(q):
     return parse_plan(answer)
 
 
-def plan(q):
-    """Returns (say, steps, source)."""
+def _json_request(url, body=None, headers=None, timeout=90):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)
+
+
+def _messages(q):
+    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": q}]
+
+
+def ollama_model(settings):
+    """The model to use if Ollama is running with at least one model, else None."""
+    try:
+        names = [m["name"] for m in _json_request(OLLAMA + "/api/tags", timeout=1.5)["models"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    wanted = settings.get("ollama_model")
+    return wanted or (names[0] if names else None)
+
+
+def ask_ollama(q, model):
+    try:
+        j = _json_request(OLLAMA + "/api/chat",
+                          {"model": model, "messages": _messages(q), "stream": False, "format": "json"}, timeout=120)
+        return parse_plan(str(j["message"]["content"]))
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return f"Ollama did not answer ({e}). Check the model name in SETUP.", []
+
+
+def ask_cloudflare(q, settings):
+    account = urllib.parse.quote(settings["cf_account"], safe="")
+    url = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{CF_MODEL}"
+    try:
+        j = _json_request(url, {"messages": _messages(q)}, {"Authorization": "Bearer " + settings["cf_token"]})
+        answer = j["result"]["response"]
+        return parse_plan(answer if isinstance(answer, str) else json.dumps(answer))
+    except urllib.error.HTTPError as e:
+        why = "free daily limit reached" if e.code == 429 else f"HTTP {e.code}, check the account ID and token"
+        return f"Cloudflare error: {why}.", []
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return f"Cloudflare did not answer ({e}).", []
+
+
+def available(settings):
+    if ollama_model(settings):
+        return "Ollama on this PC"
+    if settings.get("cf_account") and settings.get("cf_token"):
+        return "Cloudflare Workers AI"
+    return "Claude Code" if find_claude() else None
+
+
+def plan(q, settings=None):
+    """Returns (say, steps, source). Free options come first."""
+    settings = settings or {}
     steps = basic_plan(q)
     if steps:
         return "Basic command.", steps, "basic"
+    model = ollama_model(settings)
+    if model:
+        return (*ask_ollama(q, model), "ollama")
+    if settings.get("cf_account") and settings.get("cf_token"):
+        return (*ask_cloudflare(q, settings), "cloudflare")
     say, steps = ask_claude(q)
     return say, steps, "claude"

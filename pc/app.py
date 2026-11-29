@@ -1,5 +1,5 @@
 """PhoneLink for Windows: pair phones, control internet access, manage devices and accounts."""
-import os, sys, time
+import os, sys, threading, time
 if sys.stdout is None:
     sys.stdout = open(os.devnull, "w")
 if sys.stderr is None:
@@ -7,7 +7,7 @@ if sys.stderr is None:
 import tkinter as tk
 from tkinter import ttk, messagebox
 from PIL import Image, ImageTk
-import ai, core
+import ai, auth, core
 
 BG, PANEL, LINE, INK, DIM = "#0f0f0e", "#171715", "#2e2e29", "#e9e6dc", "#8a867a"
 AMBER, RED, GREEN = "#ffb000", "#e5533d", "#7fd26a"
@@ -42,7 +42,8 @@ class App(tk.Tk):
         core.start(self.S)
         self._qr_text = self._qr_img = None
         self._sigs = {}
-        self._claude = ai.find_claude()
+        self._ai_name = None
+        threading.Thread(target=self._find_ai, daemon=True).start()
         self._style()
         self._build()
         self.protocol("WM_DELETE_WINDOW", lambda: os._exit(0))
@@ -92,9 +93,11 @@ class App(tk.Tk):
 
         book = ttk.Notebook(self)
         book.pack(fill="both", expand=True, padx=8, pady=(0, 8))
-        connect, people = tk.Frame(book, bg=BG), tk.Frame(book, bg=BG)
+        connect, people, setup = tk.Frame(book, bg=BG), tk.Frame(book, bg=BG), tk.Frame(book, bg=BG)
         book.add(connect, text="CONNECT")
         book.add(people, text="PEOPLE")
+        book.add(setup, text="SETUP")
+        self._build_setup(setup)
 
         f = self.section(connect, "01", "Pair a phone")
         row = tk.Frame(f, bg=BG); row.pack(fill="x")
@@ -141,6 +144,58 @@ class App(tk.Tk):
         link.pack(side="left")
         link.bind("<Button-1>", lambda e: __import__("webbrowser").open("https://icon-icons.com/authors/10-icons8"))
 
+    def _build_setup(self, parent):
+        self.fields = {}
+        for num, title, note, rows in (
+            ("07", "Google sign-in", "OAuth client of type 'TVs and Limited Input devices' from console.cloud.google.com",
+             (("google_client_id", "Client ID", False), ("google_client_secret", "Client secret", True))),
+            ("08", "Email codes", "A Gmail address and an App password (not your normal password)",
+             (("mail_user", "Email address", False), ("mail_password", "App password", True),
+              ("mail_host", "Mail server (empty = Gmail)", False))),
+            ("09", "AI", "Ollama on this PC needs nothing here. Cloudflare needs your account ID and a Workers AI token.",
+             (("ollama_model", "Ollama model (empty = first)", False), ("cf_account", "Cloudflare account ID", False),
+              ("cf_token", "Cloudflare API token", True)))):
+            f = self.section(parent, num, title)
+            self.label(f, note, wraplength=490, anchor="w").pack(anchor="w", pady=(0, 4))
+            for key, text, secret in rows:
+                row = tk.Frame(f, bg=BG); row.pack(fill="x", pady=1)
+                self.label(row, text, width=26, anchor="w").pack(side="left")
+                e = tk.Entry(row, bg=PANEL, fg=INK, insertbackground=INK, relief="flat", show="*" if secret else "")
+                e.insert(0, self.S.settings.get(key, ""))
+                e.pack(side="left", fill="x", expand=True, ipady=3)
+                self.fields[key] = e
+        f = tk.Frame(parent, bg=BG); f.pack(fill="x", padx=22, pady=12)
+        self.button(f, "SAVE", self._save_setup).pack(side="left")
+        self.button(f, "SEND TEST EMAIL", self._test_mail).pack(side="left", padx=8)
+        self._setup_note = "Saved only on this PC."
+        self.setup_lbl = self.label(parent, wraplength=500, anchor="w"); self.setup_lbl.pack(fill="x", padx=22)
+
+    def _save_setup(self):
+        for key, entry in self.fields.items():
+            self.S.settings[key] = entry.get().strip()
+        self.S.save_settings()
+        self._setup_note = "Saved. Reopen the phone app to see the new sign-in options."
+        threading.Thread(target=self._find_ai, daemon=True).start()
+
+    def _test_mail(self):
+        self._save_setup()
+        if not auth.methods(self.S.settings)["email"]:
+            self._setup_note = "Fill in the email address and app password first."
+            return
+        self._setup_note = "Sending..."
+        settings = dict(self.S.settings)
+
+        def go():
+            try:
+                auth.send_mail(settings, settings["mail_user"], "PhoneLink test", "Email codes are working.")
+                self._setup_note = "Test email sent to " + settings["mail_user"]
+            except Exception as e:
+                self._setup_note = f"Could not send: {e}"
+        threading.Thread(target=go, daemon=True).start()
+
+    def _find_ai(self):
+        self._ai_name = ai.available(self.S.settings) or ""
+
     # ---------- actions ----------
     def _pick(self, tree, what):
         sel = tree.selection()
@@ -176,7 +231,7 @@ class App(tk.Tk):
     def _toggle_user(self):
         name = self._pick(self.users, "an account")
         if name:
-            user = self.S.accounts.users.get(name.lower())
+            user = self.S.accounts.get(name)
             if user:
                 self.S.set_account_blocked(name, not user["blocked"])
 
@@ -251,8 +306,9 @@ class App(tk.Tk):
             self.ctl_lbl.config(text="Virtual Xbox controller ready for BeamNG.  Server on port 8443.", fg=DIM)
         else:
             self.ctl_lbl.config(text=f"Virtual Xbox controller unavailable ({core.PAD_ERR}). Install the ViGEmBus driver and restart. Touchpad, screen and keyboard still work.", fg=AMBER)
-        self.ai_lbl.config(text="AI: Claude Code found on this PC." if self._claude else
-                           "AI: Claude Code not found. Only basic commands work.", fg=DIM)
+        self.ai_lbl.config(text="AI: checking..." if self._ai_name is None else f"AI: {self._ai_name}." if self._ai_name
+                           else "AI: none set up. Only basic commands work.", fg=DIM)
+        self.setup_lbl.config(text=self._setup_note)
         self.after(500, self._poll)
 
 

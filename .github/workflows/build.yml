@@ -31,6 +31,8 @@ jobs:
           VGAMEPAD_SKIP_VIGEMBUS_INSTALL: "true"   # no driver installer pop-up on the build machine
       - run: python ../tests/test_signin.py
         timeout-minutes: 3
+      - run: python ../tests/test_email_google.py
+        timeout-minutes: 3
       - run: python -m PyInstaller --noconfirm PhoneLink.spec
       - uses: actions/upload-artifact@v4
         with: { name: PhoneLink-exe, path: pc/dist/PhoneLink.exe }

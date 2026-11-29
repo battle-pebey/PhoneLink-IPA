@@ -95,6 +95,15 @@ input[type=range]{width:86px;accent-color:var(--amber)}
 .hide{display:none!important}
 .nav{height:auto;flex:0 1 46px;min-height:30px}.nav b{display:none}.nav.tog{flex:0 1 34px;min-height:26px}
 .nav.tog b{display:none}
+/* ---- portrait (TV tab) ---- */
+#app.port{flex-direction:column}
+#app.port #rail{width:auto;flex:0 0 auto;flex-direction:row;border-right:0;border-bottom:1px solid var(--line);margin:0 0 8px;padding:0 0 8px}
+#app.port #logo,#app.port #hapbtn,#app.port #acct,#app.port .grow,#app.port #pill{display:none}
+#app.port .nav{flex:1;height:36px;padding:0;align-items:center}
+#app.port main{min-height:0}
+#app.port #tv.on{display:flex;flex-direction:column}
+#app.port .tvg:nth-child(1){flex:4}#app.port .tvg:nth-child(2){flex:4}#app.port .tvg:nth-child(3){flex:3;grid-template-columns:1fr 1fr}
+#app.port .key{font-size:13px}
 /* ---- tv remote ---- */
 #tv.on{display:grid;grid-template-columns:1fr 1.2fr 1fr;gap:10px}
 .tvg{display:grid;gap:6px;min-height:0;grid-auto-rows:1fr}
@@ -114,6 +123,9 @@ input[type=range]{width:86px;accent-color:var(--amber)}
 #login h1{margin:0;font-size:20px}#login p{margin:0;font-size:12px;color:var(--dim)}
 #login .line{display:flex;gap:8px}#login button{height:38px;flex:1}
 #lmsg{min-height:15px;font-family:var(--mono);font-size:11px;color:var(--amber)}
+#login{overflow-y:auto;touch-action:pan-y}
+#login .line{flex:0 0 auto}#gcode{font:700 26px var(--mono);letter-spacing:.2em;-webkit-user-select:text;user-select:text}
+#glink{color:var(--amber);-webkit-user-select:text;user-select:text;word-break:break-all}
 #acct{font-family:var(--mono);font-size:9px;height:auto;padding:4px 2px;border:0;background:none;color:var(--dim);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style></head><body>
 <div id="app">
@@ -170,7 +182,7 @@ input[type=range]{width:86px;accent-color:var(--amber)}
 <section class="view" id="tv">
  <div class="tvg two"><div class="key span2" data-tv="playpause">Play / Pause</div><div class="key" data-tv="prev">Previous</div><div class="key" data-tv="next">Next</div><div class="key" data-tv="voldown">Vol &minus;</div><div class="key" data-tv="volup">Vol +</div><div class="key" data-tv="mute">Mute</div><div class="key" data-tv="full">Full screen</div></div>
  <div class="tvg three"><span></span><div class="key" data-tv="up">&uarr;</div><span></span><div class="key" data-tv="left">&larr;</div><div class="key" data-tv="ok">OK</div><div class="key" data-tv="right">&rarr;</div><span></span><div class="key" data-tv="down">&darr;</div><span></span><div class="key" data-tv="back">Back</div><div class="key" data-tv="space">Space</div><div class="key" data-tv="home">Home</div></div>
- <div class="tvg"><div class="key" data-tv="youtube">YouTube</div><div class="key" data-tv="netflix">Netflix</div><div class="key" data-tv="prime">Prime Video</div><div class="key" data-tv="disney">Disney+</div><div class="key" data-tv="browserback">Web back</div></div>
+ <div class="tvg"><div class="key" data-tv="youtube">YouTube</div><div class="key" data-tv="netflix">Netflix</div><div class="key" data-tv="prime">Prime Video</div><div class="key" data-tv="disney">Disney+</div><div class="key" data-tv="browserback">Web back</div><div class="key" data-tv="closetab">Close tab</div></div>
 </section>
 
 <section class="view" id="ai">
@@ -181,9 +193,13 @@ input[type=range]{width:86px;accent-color:var(--amber)}
 <div id="login" class="hide">
  <h1>Sign in</h1>
  <div id="lmsg"></div>
- <div class="line"><input id="luser" maxlength="20" placeholder="Name" autocapitalize="off" autocorrect="off" autocomplete="username"><input id="lpass" type="password" maxlength="128" placeholder="Password (6+)" autocomplete="current-password"></div>
- <div class="line"><button class="mini go" id="lin">SIGN IN</button><button class="mini" id="lnew">CREATE ACCOUNT</button></div>
- <p>The owner of this PC can see when you connect, your account name, your device name and what you ask the AI.</p>
+ <div class="line"><input id="luser" maxlength="254" placeholder="Name" autocapitalize="off" autocorrect="off" autocomplete="username"><input id="lpass" type="password" maxlength="128" placeholder="Password (6+)" autocomplete="current-password"></div>
+ <div class="line" id="lbtns"><button class="mini go" id="lin">SIGN IN</button><button class="mini" id="lnew">CREATE ACCOUNT</button></div>
+ <div class="line hide" id="vrow"><input id="vcode" inputmode="numeric" maxlength="6" placeholder="6-digit code from your email" autocomplete="one-time-code"><button class="mini go" id="vbtn" style="flex:0 0 110px">VERIFY</button></div>
+ <div class="line hide" id="grow"><button class="mini" id="gbtn">SIGN IN WITH GOOGLE</button></div>
+ <div class="hide" id="gbox"><p>Open <a id="glink" target="_blank" rel="noopener"></a> on any device and enter this code:</p><div id="gcode"></div><div class="line"><button class="mini go" id="gopen">OPEN GOOGLE</button></div></div>
+ <p id="lnote"></p>
+ <p>The owner of this PC can see when you connect, your email or account name, your device name and what you ask the AI.</p>
 </div>
 
 <div id="gate">
@@ -210,8 +226,11 @@ const nativeMsg=(n,v)=>{try{webkit.messageHandlers[n].postMessage(v)}catch(_){}}
 /* ---------- always-landscape layout ---------- */
 let rot=false;
 function layout(){
-  const a=$('app'),W=innerWidth,H=innerHeight;
-  if(H>W){rot=true;
+  const a=$('app'),W=innerWidth,H=innerHeight,port=curView==='tv'&&H>W;
+  a.classList.toggle('port',port);
+  if(port){rot=false;
+    a.style.cssText=`left:0;top:0;width:${W}px;height:${H}px;padding:max(12px,env(safe-area-inset-top)) 12px max(14px,env(safe-area-inset-bottom)) 12px`;
+  }else if(H>W){rot=true;
     a.style.cssText=`left:${W}px;top:0;width:${H}px;height:${W}px;transform-origin:0 0;transform:rotate(90deg);padding:10px 30px 12px 30px`;
   }else{rot=false;
     a.style.cssText=`left:0;top:0;width:${W}px;height:${H}px;padding:max(10px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))`;}
@@ -264,15 +283,18 @@ function conn(){
     if(typeof e.data==='string'){
       const m=JSON.parse(e.data);
       if(m.t==='auth'){
-        if(m.ok){authed=true;setPill('ok','PAIRED',m.pc);setUser(m.user)}
+        if(m.ok){authed=true;setPill('ok','PAIRED',m.pc);showMethods(m.methods||{});setUser(m.user);
+          if(m.pending){$('luser').value=m.pending;showCode(true)}if(m.google)showGoogle(m.google)}
         else{gotAuthFail=true;authed=false;
           if(m.why==='unknown'){try{localStorage.removeItem('pl_dev')}catch(_){}dev=null;if(NATIVE)nativeMsg('clearDev',1);setPill('','NOT PAIRED');showGate('This phone was removed on the PC.')}
           else{setPill('','BLOCKED');showGate('Blocked on the PC.','Blocked','Allow this phone in the PhoneLink window on your PC.');retry=setTimeout(conn,4000)}}
       }else if(m.t==='rumble')onRumble(m);
+      else if(m.t==='google'){loginDone('Waiting for you to approve in Google...');showGoogle(m)}
       else if(m.t==='login'){
         loginDone('');
-        if(m.ok){$('lpass').value='';document.activeElement.blur();setUser(m.user)}
-        else $('lmsg').textContent={wrong:'Wrong name or password.',taken:'That name is taken.',blocked:'This account is blocked on the PC.',locked:'Too many tries. Wait a minute.',badname:'Name: 2-20 letters, numbers, _ . -',badpass:'Password needs at least 6 characters.',error:'PC error: '+m.detail}[m.why]||'Could not sign in.';
+        if(m.why==='code_sent'){showCode(true);$('lmsg').textContent='We sent a code to '+m.email+'. Check spam too.'}
+        else if(m.ok){$('lpass').value='';$('vcode').value='';showCode(false);$('gbox').classList.add('hide');document.activeElement.blur();setUser(m.user)}
+        else $('lmsg').textContent={wrong:'Wrong name or password.',taken:'That name is taken.',blocked:'This account is blocked on the PC.',locked:'Too many tries. Wait a minute.',badname:'Name: 2-20 letters, numbers, _ . -',badpass:'Password needs at least 6 characters.',error:'PC error: '+m.detail,google:'Google sign-in failed: '+m.detail,bademail:'Enter a real email address.',unverified:'This account has no verified email. Tap Create account.',use_google:'Use Sign in with Google to create an account.',wait:'Wait a minute before asking for another code.',mailfail:'The PC could not send the email. Check SETUP on the PC.',badcode:'Wrong code.',expired:'The code expired. Tap Create account again.'}[m.why]||'Could not sign in.';
       }else if(m.t==='logged_out')setUser(null);
       else if(m.t==='ai')showPlan(m);
       else if(m.t==='ai_done'){aiBusy(false);aiLine(m.ok?'Done.':'Stopped before finishing.')}
@@ -309,11 +331,30 @@ function setUser(u){
   $('acct').classList.toggle('hide',!user);$('acct').textContent=user?user+' \u00b7 sign out':'';
   if(user&&curView==='screenview')send({t:'screen',on:true});
 }
-const signIn=create=>{const u=$('luser').value.trim(),p=$('lpass').value;
-  if(!u||!p){$('lmsg').textContent='Enter a name and password.';return}
+let verifyOn=false;
+function showMethods(x){
+  verifyOn=!!(x.email||x.google);
+  $('luser').placeholder=verifyOn?'Email':'Name';$('luser').type=verifyOn?'email':'text';
+  $('lnew').classList.toggle('hide',verifyOn&&!x.email);
+  $('grow').classList.toggle('hide',!x.google);
+  $('lnote').textContent=verifyOn?'':'Email and Google sign-in are not set up on this PC yet (PhoneLink > SETUP).';
+  showCode(false);$('gbox').classList.add('hide');
+}
+function showCode(on){$('vrow').classList.toggle('hide',!on)}
+function showGoogle(g){
+  $('gbox').classList.remove('hide');$('gcode').textContent=g.code;$('glink').textContent=g.url;$('glink').href=g.url;
+  $('gopen').onclick=()=>{if(NATIVE)nativeMsg('openURL',g.url);else window.open(g.url,'_blank','noopener')};
+}
+function ask(msg,wait){
   if(!authed||ws.readyState!==1){$('lmsg').textContent='Not connected to the PC. Check PhoneLink is open there, then try again.';return}
-  loginDone('Checking...');send({t:'login',u,p,new:create});
-  loginTimer=setTimeout(()=>loginDone('The PC did not answer. Restart PhoneLink on the PC and on the phone.'),10000)};
+  loginDone(wait);send(msg);
+  loginTimer=setTimeout(()=>loginDone('The PC did not answer. Restart PhoneLink on the PC and on the phone.'),30000);
+}
+$('vbtn').onclick=()=>{const c=$('vcode').value.trim();if(c.length<6){$('lmsg').textContent='Enter the 6-digit code.';return}ask({t:'verify',code:c},'Checking...')};
+$('gbtn').onclick=()=>ask({t:'google'},'Asking Google...');
+const signIn=create=>{const u=$('luser').value.trim(),p=$('lpass').value;
+  if(!u||!p){$('lmsg').textContent=verifyOn?'Enter your email and a password.':'Enter a name and password.';return}
+  ask({t:'login',u,p,new:create},create&&verifyOn?'Sending your code...':'Checking...')};
 $('lin').onclick=()=>signIn(false);$('lnew').onclick=()=>signIn(true);
 $('lpass').onkeydown=e=>{if(e.key==='Enter')signIn(false)};
 $('acct').onclick=()=>{send({t:'logout'});$('lmsg').textContent=''};
@@ -328,7 +369,7 @@ $('aiform').onsubmit=e=>{e.preventDefault();const q=$('aiq').value.trim();
   dropRun();aiLine(q,'you');aiLine('Thinking...','lbl wait');aiBusy(true);send({t:'ai',q});$('aiq').value='';$('aiq').blur();tick()};
 function showPlan(m){
   aiBusy(false);document.querySelectorAll('.wait').forEach(x=>x.remove());
-  aiLine((m.source==='claude'?'Claude: ':'')+m.say);
+  aiLine(({claude:'Claude: ',ollama:'Ollama: ',cloudflare:'Cloudflare AI: '}[m.source]||'')+m.say);
   if(!m.steps.length)return;
   const ol=document.createElement('ol');
   for(const t of m.steps){const li=document.createElement('li');li.textContent=t;ol.appendChild(li)} // text only, never HTML
@@ -368,6 +409,7 @@ document.querySelectorAll('.nav[data-v]').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id===b.dataset.v));
   if(curView==='screenview'&&b.dataset.v!=='screenview')$('app').classList.remove('fs');
   curView=b.dataset.v;send({t:'screen',on:curView==='screenview'});
+  nativeMsg('orient',curView==='tv'?'portrait':'landscape');layout();
   if(curView==='screenview')setTimeout(fitCanvas,30);tick();
 });
 
