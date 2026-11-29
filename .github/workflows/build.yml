@@ -1,0 +1,32 @@
+name: Build PhoneLink
+on: [push, workflow_dispatch]
+jobs:
+  ipa:
+    runs-on: macos-latest
+    defaults: { run: { working-directory: ios } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - run: |
+          xcodebuild -project PhoneLink.xcodeproj -scheme PhoneLink -configuration Release \
+            -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/PhoneLink.app Payload/
+          zip -qr PhoneLink.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: PhoneLink-ipa, path: ios/PhoneLink.ipa }
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults: { run: { working-directory: pc } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: python -m pip install -r requirements.txt pyinstaller
+      - run: python -m PyInstaller --noconfirm PhoneLink.spec
+      - uses: actions/upload-artifact@v4
+        with: { name: PhoneLink-exe, path: pc/dist/PhoneLink.exe }

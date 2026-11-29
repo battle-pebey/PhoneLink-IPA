@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PhoneLink">
+<meta name="theme-color" content="#0f0f0e">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<title>PhoneLink</title>
+<style>
+:root{--bg:#0f0f0e;--panel:#171715;--panel2:#1d1d1a;--line:#2e2e29;--ink:#e9e6dc;--dim:#8a867a;--amber:#ffb000;--red:#e5533d;--green:#7fd26a;
+--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;--sans:-apple-system,"Helvetica Neue",Arial,sans-serif}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:var(--sans);overflow:hidden;touch-action:none}
+#app{position:fixed;display:flex;background:var(--bg)}
+/* ---- side rail ---- */
+#rail{width:76px;flex:0 0 76px;display:flex;flex-direction:column;gap:6px;padding-right:10px;margin-right:10px;border-right:1px solid var(--line)}
+#logo{width:36px;height:36px;border-radius:5px;margin:0 0 6px 2px}
+.nav{height:54px;border:1px solid var(--line);background:var(--panel);color:var(--dim);border-radius:5px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;padding:0 9px;font-family:var(--mono);gap:2px;position:relative}
+.nav b{font-size:10px;font-weight:400;opacity:.7}
+.nav span{font-size:12px;letter-spacing:.08em;font-weight:700}
+.nav.on{background:var(--panel2);color:var(--ink);border-color:#403f38}
+.nav.on:before{content:"";position:absolute;left:-1px;top:8px;bottom:8px;width:3px;background:var(--amber)}
+.nav.tog{height:40px}.nav.tog.on span{color:var(--amber)}
+.grow{flex:1}
+#pill{font-family:var(--mono);font-size:10px;line-height:1.35;color:var(--dim);padding:2px 2px 0}
+#pill i{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--red);margin-right:6px;vertical-align:0}
+#pill.wait i{background:var(--amber)}#pill.ok i{background:var(--green)}
+#pill small{display:block;opacity:.75;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px}
+main{flex:1;min-width:0;display:flex;position:relative}
+.view{display:none;flex:1;gap:10px;min-width:0}.view.on{display:flex}
+.lbl{font-family:var(--mono);font-size:10px;letter-spacing:.1em;color:var(--dim);text-transform:uppercase}
+/* ---- touchpad ---- */
+#padwrap{flex:1;display:flex;flex-direction:column;gap:6px;min-width:0}
+#pad{flex:1;position:relative;background:var(--panel);border:1px solid var(--line);border-radius:6px}
+#pad:before,#pad:after{content:"";position:absolute;width:14px;height:14px;border:2px solid #4a493f}
+#pad:before{left:8px;top:8px;border-right:0;border-bottom:0}#pad:after{right:8px;bottom:8px;border-left:0;border-top:0}
+#strip{width:62px;position:relative;border:1px solid var(--line);border-radius:6px;background:repeating-linear-gradient(0deg,var(--panel) 0 11px,#3a3a33 11px 12px);display:flex;align-items:flex-end;justify-content:center;padding-bottom:6px}
+#strip .lbl{writing-mode:vertical-rl;background:var(--bg);padding:6px 0;margin-bottom:auto;margin-top:auto}
+.col{display:flex;flex-direction:column;gap:8px;width:88px}
+.key{flex:1;display:flex;align-items:center;justify-content:center;text-align:center;background:var(--panel2);color:var(--ink);border:1px solid #3a3932;border-bottom:3px solid #0a0a09;border-radius:5px;font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.06em;line-height:1.25;position:relative;text-transform:uppercase;padding:0 3px}
+.key i{position:absolute;left:5px;top:3px;font-style:normal;font-size:8px;font-weight:400;color:var(--dim);letter-spacing:.04em}
+.key.down{border-bottom-width:1px;transform:translateY(2px);background:var(--amber);color:#14110a;border-color:var(--amber)}
+.key.down i{color:#5b4300}
+/* ---- screen ---- */
+#screenview{flex-direction:column;gap:6px}
+#swrap{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#000;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+#scr{background:#000;display:block}
+#keys{display:flex;gap:5px;align-items:center;overflow-x:auto}
+#keys .key{flex:0 0 auto;height:32px;padding:0 10px;font-size:10px}
+#fps{margin-left:auto;font-family:var(--mono);font-size:10px;color:var(--dim);padding:0 4px;flex:0 0 auto}
+#fsbar{display:none;position:absolute;top:8px;right:8px;gap:6px;z-index:5;opacity:.6}
+#app.fs #fsbar{display:flex}#app.fs #rail,#app.fs #keys{display:none}
+#app.fs{padding-top:0!important;padding-bottom:0!important}
+#app.fs #swrap{border-radius:0;border:0}#app.fs main{margin:0}
+#fsbar .key{height:32px;padding:0 10px;flex:none;font-size:10px}
+#kb{position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;border:0;padding:0}
+/* ---- drive ---- */
+#wheel.on{display:grid;grid-template-columns:1fr 1.6fr 1.25fr;gap:10px}
+.pedal{position:relative;border:1px solid var(--line);border-radius:6px;background:repeating-linear-gradient(0deg,var(--panel) 0 9px,#1f1f1c 9px 11px);display:flex;align-items:flex-end;padding:12px 14px;font-family:var(--mono);color:var(--dim)}
+.pedal b{font-size:26px;letter-spacing:.06em;color:var(--ink)}
+.pedal .lbl{position:absolute;left:14px;top:12px}
+#brk.down{background:var(--red);border-color:var(--red)}#gas.down{background:var(--amber);border-color:var(--amber)}
+.pedal.down b,.pedal.down .lbl{color:#14110a}
+#brk{border-top:3px solid var(--red)}#gas{border-top:3px solid var(--amber)}
+.center{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0}
+.gauge{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center;gap:8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);padding:8px 12px}
+#deg{font-family:var(--mono);font-size:min(9vh,38px);font-weight:700;letter-spacing:.02em;line-height:1;display:flex;align-items:baseline;gap:8px}
+#deg small{font-size:10px;font-weight:400;color:var(--dim);letter-spacing:.1em}
+#ruler{position:relative;height:20px;background:repeating-linear-gradient(90deg,#4a493f 0 1px,transparent 1px 14px)}
+#ruler:before{content:"";position:absolute;left:50%;top:-4px;bottom:-4px;width:1px;background:var(--dim)}
+#needle{position:absolute;top:-3px;bottom:-3px;width:4px;margin-left:-2px;background:var(--amber);left:50%}
+.set{display:flex;gap:6px;align-items:center;font-family:var(--mono);font-size:10px;color:var(--dim)}
+.mini{height:28px;padding:0 10px;border:1px solid #3a3932;background:var(--panel2);color:var(--ink);border-radius:4px;font-family:var(--mono);font-size:10px;letter-spacing:.08em}
+input[type=range]{width:86px;accent-color:var(--amber)}
+.grid{display:grid;grid-template-columns:repeat(5,1fr);grid-template-rows:1fr 1fr;gap:6px;height:112px}
+.grid .key{font-size:9.5px;padding-top:6px;flex:none}
+/* ---- gate ---- */
+#gate{position:absolute;inset:0;z-index:50;background:var(--bg);display:flex;align-items:center;gap:40px;padding:0 18px}
+#gate .txt{flex:1;max-width:330px}
+#gate .txt .lbl{color:var(--amber)}
+#gate h1{margin:8px 0 10px;font-size:26px;line-height:1.1;font-weight:700;letter-spacing:-.01em}
+#gate p{margin:0;font-size:13px;line-height:1.45;color:var(--dim)}
+#credit{position:absolute;left:18px;right:18px;bottom:6px;color:#6b6a60}#credit a{color:#8c8b80;-webkit-user-select:auto}
+#gform{width:min(300px,44%);display:flex;flex-direction:column;gap:8px}
+#gform input{width:100%;padding:11px 2px;border:0;border-bottom:2px solid var(--line);background:transparent;color:var(--ink);font-family:var(--mono);font-size:15px;-webkit-user-select:text;user-select:text;outline:0;border-radius:0}
+#gform input:focus{border-bottom-color:var(--amber)}
+#gform input#code{font-size:30px;letter-spacing:.3em;font-weight:700}
+#gform button{height:46px;border:0;border-radius:5px;background:var(--amber);color:#14110a;font-family:var(--mono);font-weight:700;font-size:13px;letter-spacing:.12em}
+#gform button.alt{background:transparent;color:var(--ink);border:1px solid var(--line)}
+#gmsg{min-height:16px;font-family:var(--mono);font-size:11px;color:var(--amber)}
+.hide{display:none!important}
+.nav{height:auto;flex:0 1 46px;min-height:30px}.nav b{display:none}.nav.tog{flex:0 1 34px;min-height:26px}
+.nav.tog b{display:none}
+/* ---- tv remote ---- */
+#tv.on{display:grid;grid-template-columns:1fr 1.2fr 1fr;gap:10px}
+.tvg{display:grid;gap:6px;min-height:0;grid-auto-rows:1fr}
+.tvg.two{grid-template-columns:1fr 1fr}.tvg.three{grid-template-columns:repeat(3,1fr)}
+.tvg .key{min-height:0}.span2{grid-column:span 2}
+/* ---- ai ---- */
+#ai{flex-direction:column;gap:8px}
+#aiform{display:flex;gap:8px}
+#aiq,#login input{flex:1;min-width:0;padding:9px 10px;border:1px solid var(--line);border-radius:5px;background:var(--panel);color:var(--ink);font-size:16px;outline:0;-webkit-user-select:text;user-select:text}
+#ailog{flex:1;min-height:0;overflow-y:auto;touch-action:pan-y;border:1px solid var(--line);border-radius:6px;background:var(--panel);padding:10px 12px;font-size:13px;line-height:1.45}
+#ailog p{margin:0 0 8px}#ailog ol{margin:0 0 8px;padding-left:20px;font-family:var(--mono);font-size:11px;word-break:break-all}
+#ailog .you{color:var(--amber)}
+.mini.go{background:var(--amber);color:#14110a;border-color:var(--amber);font-weight:700}
+.mini:disabled{opacity:.4}
+/* ---- sign in ---- */
+#login{position:absolute;inset:0;z-index:40;background:var(--bg);display:flex;flex-direction:column;gap:8px;justify-content:flex-start;padding:6px 8px}
+#login h1{margin:0;font-size:20px}#login p{margin:0;font-size:12px;color:var(--dim)}
+#login .line{display:flex;gap:8px}#login button{height:38px;flex:1}
+#lmsg{min-height:15px;font-family:var(--mono);font-size:11px;color:var(--amber)}
+#acct{font-family:var(--mono);font-size:9px;height:auto;padding:4px 2px;border:0;background:none;color:var(--dim);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+</style></head><body>
+<div id="app">
+<nav id="rail">
+ <img id="logo" src="/icon-192.png" alt="">
+ <button class="nav on" data-v="touch"><b>01</b><span>PAD</span></button>
+ <button class="nav" data-v="screenview"><b>02</b><span>SCREEN</span></button>
+ <button class="nav" data-v="wheel"><b>03</b><span>DRIVE</span></button>
+ <button class="nav" data-v="tv"><b>04</b><span>TV</span></button>
+ <button class="nav" data-v="ai"><b>05</b><span>AI</span></button>
+ <div class="grow"></div>
+ <button class="nav tog on" id="hapbtn"><b>HAPTIC</b><span id="hapv">ON</span></button>
+ <button id="acct" class="hide"></button>
+ <div id="pill"><i></i><span id="ptxt">NO LINK</span><small id="pc"></small></div>
+</nav>
+<main>
+<section class="view on" id="touch">
+ <div id="padwrap"><div class="lbl">Touchpad &mdash; drag to move &middot; tap to click &middot; two fingers scroll</div><div id="pad"></div></div>
+ <div id="strip"><span class="lbl">Scroll</span></div>
+ <div class="col"><div class="key" id="bl">Left<br>click</div><div class="key" id="br">Right<br>click</div></div>
+</section>
+
+<section class="view" id="screenview">
+ <div id="swrap"><canvas id="scr" width="16" height="9"></canvas></div>
+ <div id="keys">
+  <div class="key" id="kbbtn">Keyboard</div><div class="key" id="fsbtn">Fullscreen</div>
+  <div class="key" data-k="esc">Esc</div><div class="key" data-k="tab">Tab</div><div class="key" data-k="alttab">Alt+Tab</div><div class="key" data-k="win">Win</div>
+  <div class="key" data-k="back">Bksp</div><div class="key" data-k="enter">Enter</div>
+  <div class="key" data-k="left">&larr;</div><div class="key" data-k="up">&uarr;</div><div class="key" data-k="down">&darr;</div><div class="key" data-k="right">&rarr;</div>
+  <span id="fps">-- FPS</span>
+ </div>
+ <div id="fsbar"><div class="key" id="kbbtn2">Keyboard</div><div class="key" id="exitfs">Exit</div></div>
+ <input id="kb" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false">
+</section>
+
+<section class="view" id="wheel">
+ <div class="pedal" id="brk"><span class="lbl">Left pedal</span><b>BRAKE</b></div>
+ <div class="center">
+  <div class="gauge">
+   <div id="deg"><span id="degv">+000&deg;</span><small>STEERING</small></div>
+   <div id="ruler"><div id="needle"></div></div>
+   <div class="set"><button class="mini" id="cal">CALIBRATE</button><button class="mini" id="inv">INVERT</button><span>RANGE</span><input type="range" id="rng" min="30" max="180" value="90"><span id="rv">90&deg;</span></div>
+  </div>
+  <div class="grid">
+   <div class="key" data-g="hand"><i>SPACE</i>Hand-<br>brake</div><div class="key" data-g="down"><i>Z</i>Shift<br>down</div><div class="key" data-g="up"><i>X</i>Shift<br>up</div>
+   <div class="key" data-g="reset"><i>INS</i>Reset</div><div class="key" data-g="cam"><i>B</i>Camera</div>
+   <div class="key" data-g="horn"><i>LB</i>Horn</div><div class="key" data-g="lights"><i>DPAD L</i>Lights</div><div class="key" data-g="hazard"><i>DPAD R</i>Hazards</div>
+   <div class="key" data-g="ignition"><i>L3</i>Ignition</div><div class="key" data-g="menu"><i>SELECT</i>Menu</div>
+  </div>
+ </div>
+ <div class="pedal" id="gas"><span class="lbl">Right pedal</span><b>GAS</b></div>
+</section>
+
+<section class="view" id="tv">
+ <div class="tvg two"><div class="key span2" data-tv="playpause">Play / Pause</div><div class="key" data-tv="prev">Previous</div><div class="key" data-tv="next">Next</div><div class="key" data-tv="voldown">Vol &minus;</div><div class="key" data-tv="volup">Vol +</div><div class="key" data-tv="mute">Mute</div><div class="key" data-tv="full">Full screen</div></div>
+ <div class="tvg three"><span></span><div class="key" data-tv="up">&uarr;</div><span></span><div class="key" data-tv="left">&larr;</div><div class="key" data-tv="ok">OK</div><div class="key" data-tv="right">&rarr;</div><span></span><div class="key" data-tv="down">&darr;</div><span></span><div class="key" data-tv="back">Back</div><div class="key" data-tv="space">Space</div><div class="key" data-tv="home">Home</div></div>
+ <div class="tvg"><div class="key" data-tv="youtube">YouTube</div><div class="key" data-tv="netflix">Netflix</div><div class="key" data-tv="prime">Prime Video</div><div class="key" data-tv="disney">Disney+</div><div class="key" data-tv="browserback">Web back</div></div>
+</section>
+
+<section class="view" id="ai">
+ <form id="aiform"><input id="aiq" maxlength="500" placeholder="Tell your PC what to do" autocomplete="off" enterkeyhint="send"><button class="mini go" id="aisend" style="height:auto">ASK</button></form>
+ <div id="ailog"><p class="lbl">Nothing runs until you tap Run. The AI cannot see your screen. Works without AI: open youtube &middot; search &hellip; &middot; type &hellip; &middot; press enter &middot; play &middot; mute</p></div>
+</section>
+
+<div id="login" class="hide">
+ <h1>Sign in</h1>
+ <div id="lmsg"></div>
+ <div class="line"><input id="luser" maxlength="20" placeholder="Name" autocapitalize="off" autocorrect="off" autocomplete="username"><input id="lpass" type="password" maxlength="128" placeholder="Password (6+)" autocomplete="current-password"></div>
+ <div class="line"><button class="mini go" id="lin">SIGN IN</button><button class="mini" id="lnew">CREATE ACCOUNT</button></div>
+ <p>The owner of this PC can see when you connect, your account name, your device name and what you ask the AI.</p>
+</div>
+
+<div id="gate">
+ <div class="txt"><div class="lbl" id="gtag">PhoneLink</div><h1 id="gtitle">Pair with your PC</h1><p id="gsub"></p></div>
+ <div id="gform">
+  <div id="gmsg"></div>
+  <div id="pairbox">
+   <input id="code" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="000000" autocomplete="off">
+   <input id="dname" maxlength="30" placeholder="Device name" style="margin-top:6px">
+   <button id="pairbtn" style="margin-top:12px;width:100%">PAIR</button>
+  </div>
+  <button id="connbtn" class="hide">CONNECT</button>
+  <button id="chpc" class="alt hide">SCAN A NEW QR</button>
+ </div>
+ <div id="credit"><font size="1">Steering wheel the application direccio Icon by Icons8 on <a href="https://icon-icons.com/authors/10-icons8" target="_blank" rel="noopener">Icon-Icons.com</a></font></div>
+</div>
+</main></div>
+<script>
+const $=id=>document.getElementById(id);
+let curView='touch';
+const NATIVE=!!(window.webkit&&webkit.messageHandlers&&webkit.messageHandlers.haptic); // running inside the iPhone app
+const nativeMsg=(n,v)=>{try{webkit.messageHandlers[n].postMessage(v)}catch(_){}};
+
+/* ---------- always-landscape layout ---------- */
+let rot=false;
+function layout(){
+  const a=$('app'),W=innerWidth,H=innerHeight;
+  if(H>W){rot=true;
+    a.style.cssText=`left:${W}px;top:0;width:${H}px;height:${W}px;transform-origin:0 0;transform:rotate(90deg);padding:10px 30px 12px 30px`;
+  }else{rot=false;
+    a.style.cssText=`left:0;top:0;width:${W}px;height:${H}px;padding:max(10px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))`;}
+  fitCanvas();
+}
+addEventListener('resize',layout);addEventListener('orientationchange',()=>setTimeout(layout,150));
+const P=t=>rot?{x:t.clientY,y:innerWidth-t.clientX}:{x:t.clientX,y:t.clientY};
+function avg(ts){let x=0,y=0;for(const t of ts){const p=P(t);x+=p.x;y+=p.y}return{x:x/ts.length,y:y/ts.length}}
+
+/* ---------- pairing + connection ---------- */
+let dev=null;
+try{dev=window.__PL_DEV||JSON.parse(localStorage.getItem('pl_dev')||'null')}catch(_){}
+let ws,authed=false,retry=null,gotAuthFail=false;
+function setPill(kind,txt,sub){$('pill').className=kind;$('ptxt').textContent=txt;$('pc').textContent=sub||''}
+function showGate(msg,title,sub){
+  $('gate').classList.remove('hide');$('gmsg').textContent=msg||'';
+  $('pairbox').classList.toggle('hide',!!dev);$('connbtn').classList.toggle('hide',!dev||NATIVE);
+  $('chpc').classList.toggle('hide',!NATIVE);
+  $('gtitle').textContent=title||(dev?'Paired':'Pair with your PC');
+  $('gsub').textContent=sub||(dev?'This phone is paired with a PC.':NATIVE?'Scan the QR code shown in the PhoneLink window on your PC, or type the 6-digit code.':'Type the 6-digit code shown in the PhoneLink window on your PC.');
+}
+function hideGate(){$('gate').classList.add('hide')}
+$('dname').value=/iPhone/.test(navigator.userAgent)?'iPhone':/iPad/.test(navigator.userAgent)?'iPad':/Android/.test(navigator.userAgent)?'Android phone':'Phone';
+async function motion(){
+  if(NATIVE)return;
+  try{if(typeof DeviceMotionEvent!=='undefined'&&DeviceMotionEvent.requestPermission)await DeviceMotionEvent.requestPermission()}catch(_){}
+  addEventListener('devicemotion',onMotion);
+}
+window.plMotion=(x,y)=>onMotion({accelerationIncludingGravity:{x,y}}); // the iPhone app feeds CoreMotion here
+function saveDev(d){dev=d;try{localStorage.setItem('pl_dev',JSON.stringify(d))}catch(_){}if(NATIVE)nativeMsg('saveDev',JSON.stringify(d))}
+async function doPair(code,name){
+  $('gmsg').textContent='Pairing...';
+  try{
+    const r=await fetch('/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code,name:name||'Phone'})});
+    const j=await r.json();
+    if(j.ok){saveDev({id:j.id,token:j.token});await motion();hideGate();conn();tick(2)}
+    else{showGate({wrong:'Wrong code.',off:'Pairing is turned off on the PC.',locked:'Too many tries. Wait a minute.'}[j.why]||'Could not pair.')}
+  }catch(_){showGate('Cannot reach the PC.')}
+}
+$('pairbtn').onclick=()=>{const c=$('code').value.trim();if(c.length<6){$('gmsg').textContent='Enter all 6 digits';return}doPair(c,$('dname').value)};
+$('connbtn').onclick=async()=>{await motion();hideGate();conn();tick()};
+$('chpc').onclick=()=>nativeMsg('changePC',1);
+function conn(){
+  clearTimeout(retry);if(!dev){showGate();return}
+  setPill('wait','LINKING');
+  ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws?id=${encodeURIComponent(dev.id)}&token=${encodeURIComponent(dev.token)}`);
+  ws.binaryType='blob';gotAuthFail=false;
+  ws.onclose=()=>{authed=false;user=null;latest=null;aiBusy(false);if(gotAuthFail)return;setPill('','OFFLINE');retry=setTimeout(conn,1500)};
+  ws.onmessage=async e=>{
+    if(typeof e.data==='string'){
+      const m=JSON.parse(e.data);
+      if(m.t==='auth'){
+        if(m.ok){authed=true;setPill('ok','PAIRED',m.pc);setUser(m.user)}
+        else{gotAuthFail=true;authed=false;
+          if(m.why==='unknown'){try{localStorage.removeItem('pl_dev')}catch(_){}dev=null;if(NATIVE)nativeMsg('clearDev',1);setPill('','NOT PAIRED');showGate('This phone was removed on the PC.')}
+          else{setPill('','BLOCKED');showGate('Blocked on the PC.','Blocked','Allow this phone in the PhoneLink window on your PC.');retry=setTimeout(conn,4000)}}
+      }else if(m.t==='rumble')onRumble(m);
+      else if(m.t==='login'){
+        if(m.ok){$('lpass').value='';document.activeElement.blur();setUser(m.user)}
+        else $('lmsg').textContent={wrong:'Wrong name or password.',taken:'That name is taken.',blocked:'This account is blocked on the PC.',locked:'Too many tries. Wait a minute.',badname:'Name: 2-20 letters, numbers, _ . -',badpass:'Password needs at least 6 characters.'}[m.why]||'Could not sign in.';
+      }else if(m.t==='logged_out')setUser(null);
+      else if(m.t==='ai')showPlan(m);
+      else if(m.t==='ai_done'){aiBusy(false);aiLine(m.ok?'Done.':'Stopped before finishing.')}
+      else if(m.t==='screen_error'){$('fps').textContent='SCREEN ERROR';aiLine('Screen error: '+m.why)}
+      return;
+    }
+    showFrame(e.data);
+  };
+}
+let decoding=false,latest=null,frames=0;
+// Each frame is confirmed once handled; the PC waits for this, so old frames never pile up.
+const ack=()=>send({t:'ack'});
+async function showFrame(blob){
+  if(decoding){if(latest)ack();latest=blob;return}
+  decoding=true;
+  try{
+    const bmp=await createImageBitmap(blob);
+    if(scr.width!==bmp.width||scr.height!==bmp.height){scr.width=bmp.width;scr.height=bmp.height;fitCanvas()}
+    sctx.drawImage(bmp,0,0);bmp.close&&bmp.close();frames++;
+  }catch(_){}
+  ack();
+  decoding=false;
+  if(latest){const b=latest;latest=null;showFrame(b)}
+}
+setInterval(()=>{$('fps').textContent=curView==='screenview'?frames+' FPS':'-- FPS';frames=0},1000);
+const send=o=>{if(authed&&ws.readyState===1)ws.send(JSON.stringify(o))};
+
+/* ---------- account ---------- */
+let user=null;
+function setUser(u){
+  user=u||null;
+  $('login').classList.toggle('hide',!!user);
+  $('acct').classList.toggle('hide',!user);$('acct').textContent=user?user+' \u00b7 sign out':'';
+  if(user&&curView==='screenview')send({t:'screen',on:true});
+}
+const signIn=create=>{const u=$('luser').value.trim(),p=$('lpass').value;
+  if(!u||!p){$('lmsg').textContent='Enter a name and password.';return}
+  $('lmsg').textContent='Checking...';send({t:'login',u,p,new:create})};
+$('lin').onclick=()=>signIn(false);$('lnew').onclick=()=>signIn(true);
+$('lpass').onkeydown=e=>{if(e.key==='Enter')signIn(false)};
+$('acct').onclick=()=>{send({t:'logout'});$('lmsg').textContent=''};
+
+/* ---------- AI ---------- */
+function aiBusy(on){$('aisend').disabled=on}
+function aiAdd(el){const l=$('ailog');l.appendChild(el);while(l.children.length>40)l.firstChild.remove();l.scrollTop=l.scrollHeight;return el}
+function aiLine(text,cls){const p=document.createElement('p');p.textContent=text;if(cls)p.className=cls;return aiAdd(p)}
+function dropRun(){document.querySelectorAll('.run').forEach(b=>b.remove())}
+$('aiform').onsubmit=e=>{e.preventDefault();const q=$('aiq').value.trim();
+  if(!q||!authed||!user||$('aisend').disabled)return;
+  dropRun();aiLine(q,'you');aiLine('Thinking...','lbl wait');aiBusy(true);send({t:'ai',q});$('aiq').value='';$('aiq').blur();tick()};
+function showPlan(m){
+  aiBusy(false);document.querySelectorAll('.wait').forEach(x=>x.remove());
+  aiLine((m.source==='claude'?'Claude: ':'')+m.say);
+  if(!m.steps.length)return;
+  const ol=document.createElement('ol');
+  for(const t of m.steps){const li=document.createElement('li');li.textContent=t;ol.appendChild(li)} // text only, never HTML
+  aiAdd(ol);
+  const b=document.createElement('button');b.type='button';b.className='mini go run';b.textContent='RUN THESE STEPS';
+  b.onclick=()=>{b.remove();aiBusy(true);send({t:'ai_run',id:m.id});tick(2)};
+  aiAdd(b);
+}
+
+/* ---------- TV remote ---------- */
+document.querySelectorAll('[data-tv]').forEach(el=>{
+  let rep=null,again=null;
+  const k=el.dataset.tv,repeats=['volup','voldown','up','down','left','right'].includes(k);
+  const stop=()=>{clearTimeout(again);clearInterval(rep);el.classList.remove('down')};
+  el.addEventListener('touchstart',e=>{e.preventDefault();stop();el.classList.add('down');send({t:'tv',k});tick();
+    if(repeats)again=setTimeout(()=>rep=setInterval(()=>send({t:'tv',k}),110),400)},{passive:false});
+  el.addEventListener('touchend',e=>{e.preventDefault();stop()},{passive:false});
+  el.addEventListener('touchcancel',stop);
+});
+
+/* ---------- haptics ---------- */
+let hapOn=true,lastTick=0;
+const hl=document.createElement('label');
+hl.style.cssText='position:fixed;left:-200px;top:0;opacity:0;pointer-events:none';
+hl.innerHTML='<input type="checkbox" switch>';document.body.appendChild(hl);
+function tick(n=1){
+  if(!hapOn)return;const now=performance.now();if(now-lastTick<35)return;lastTick=now;
+  if(NATIVE){nativeMsg('haptic',n>1?'heavy':'light');return}
+  if(navigator.vibrate){navigator.vibrate(n>1?[14,40,14]:12);return}
+  hl.click();if(n>1)setTimeout(()=>hl.click(),55);
+}
+$('hapbtn').onclick=e=>{hapOn=!hapOn;$('hapbtn').classList.toggle('on',hapOn);$('hapv').textContent=hapOn?'ON':'OFF';tick()};
+
+/* ---------- navigation ---------- */
+document.querySelectorAll('.nav[data-v]').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.nav[data-v]').forEach(x=>x.classList.toggle('on',x===b));
+  document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id===b.dataset.v));
+  if(curView==='screenview'&&b.dataset.v!=='screenview')$('app').classList.remove('fs');
+  curView=b.dataset.v;send({t:'screen',on:curView==='screenview'});
+  if(curView==='screenview')setTimeout(fitCanvas,30);tick();
+});
+
+/* ---------- touchpad ---------- */
+const SENS=1.8;let last=null,t0=0,moved=0,maxT=0;
+const accel=(dx,dy)=>1+Math.min(Math.hypot(dx,dy)/25,1.2);
+const pad=$('pad');
+pad.addEventListener('touchstart',e=>{e.preventDefault();
+  if(e.touches.length===1){t0=Date.now();moved=0;maxT=1}
+  maxT=Math.max(maxT,e.touches.length);last=avg(e.touches)},{passive:false});
+pad.addEventListener('touchmove',e=>{e.preventDefault();
+  const p=avg(e.touches),dx=p.x-last.x,dy=p.y-last.y;last=p;moved+=Math.abs(dx)+Math.abs(dy);
+  if(e.touches.length===1){const k=SENS*accel(dx,dy);send({t:'move',dx:dx*k,dy:dy*k})}
+  else send({t:'scroll',dy:dy*2})},{passive:false});
+pad.addEventListener('touchend',e=>{e.preventDefault();
+  if(e.touches.length===0&&moved<8&&Date.now()-t0<280){send({t:'click',b:maxT>=2?'r':'l'});tick()}
+  last=e.touches.length?avg(e.touches):null},{passive:false});
+let sy=null,sacc=0;
+$('strip').addEventListener('touchstart',e=>{e.preventDefault();sy=P(e.touches[0]).y},{passive:false});
+$('strip').addEventListener('touchmove',e=>{e.preventDefault();const y=P(e.touches[0]).y,d=y-sy;sy=y;send({t:'scroll',dy:d*2});
+  sacc+=Math.abs(d);if(sacc>12){sacc=0;tick()}},{passive:false});
+for(const [id,b] of [['bl','l'],['br','r']]){
+  const el=$(id);
+  el.addEventListener('touchstart',e=>{e.preventDefault();el.classList.add('down');send({t:'btn',b,d:true});tick()},{passive:false});
+  el.addEventListener('touchend',e=>{e.preventDefault();el.classList.remove('down');send({t:'btn',b,d:false})},{passive:false});
+}
+
+/* ---------- PC screen ---------- */
+const scr=$('scr'),sctx=scr.getContext('2d');
+function fitCanvas(){
+  const w=$('swrap');if(!w.clientWidth)return;
+  const r=Math.min(w.clientWidth/scr.width,w.clientHeight/scr.height);
+  scr.style.width=scr.width*r+'px';scr.style.height=scr.height*r+'px';
+}
+function norm(t){
+  const r=scr.getBoundingClientRect();
+  const a=P({clientX:r.left,clientY:r.top}),b=P({clientX:r.right,clientY:r.bottom}),p=P(t);
+  const x0=Math.min(a.x,b.x),y0=Math.min(a.y,b.y),w=Math.abs(b.x-a.x)||1,h=Math.abs(b.y-a.y)||1;
+  return{x:Math.max(0,Math.min(1,(p.x-x0)/w)),y:Math.max(0,Math.min(1,(p.y-y0)/h))};
+}
+let sStart=0,sMoved=0,sMax=0,drag=false,holdT=null,sLast=null,pend=null,raf=0;
+function absSend(t){pend=norm(t);if(!raf)raf=requestAnimationFrame(()=>{raf=0;if(pend)send({t:'abs',x:pend.x,y:pend.y})})}
+scr.addEventListener('touchstart',e=>{e.preventDefault();
+  if(e.touches.length===1){sStart=Date.now();sMoved=0;sMax=1;drag=false;sLast=avg(e.touches);absSend(e.touches[0]);
+    clearTimeout(holdT);holdT=setTimeout(()=>{if(sMoved<10&&e.touches.length===1){drag=true;send({t:'btn',b:'l',d:true});tick(2)}},420)}
+  else{clearTimeout(holdT);sMax=Math.max(sMax,e.touches.length);sLast=avg(e.touches)}},{passive:false});
+scr.addEventListener('touchmove',e=>{e.preventDefault();
+  const p=avg(e.touches),dx=p.x-sLast.x,dy=p.y-sLast.y;sLast=p;sMoved+=Math.abs(dx)+Math.abs(dy);
+  if(sMoved>=10)clearTimeout(holdT);
+  if(e.touches.length===1)absSend(e.touches[0]);else send({t:'scroll',dy:dy*2})},{passive:false});
+scr.addEventListener('touchend',e=>{e.preventDefault();clearTimeout(holdT);
+  if(e.touches.length===0){
+    if(drag){send({t:'btn',b:'l',d:false});drag=false}
+    else if(sMoved<10&&Date.now()-sStart<300){send({t:'click',b:sMax>=2?'r':'l'});tick()}
+  }},{passive:false});
+const kb=$('kb');$('kbbtn').onclick=$('kbbtn2').onclick=()=>{kb.focus();tick()};
+function setFs(on){$('app').classList.toggle('fs',on);
+  try{if(on&&document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(()=>{});
+      if(!on&&document.fullscreenElement)document.exitFullscreen()}catch(_){}
+  setTimeout(()=>{layout();fitCanvas()},60);tick()}
+$('fsbtn').onclick=()=>setFs(true);$('exitfs').onclick=()=>setFs(false);
+kb.addEventListener('beforeinput',e=>{e.preventDefault();
+  if(e.inputType==='insertText'&&e.data)send({t:'text',s:e.data});
+  else if(e.inputType==='insertLineBreak'||e.inputType==='insertParagraph')send({t:'key',k:'enter'});
+  else if(e.inputType==='deleteContentBackward')send({t:'key',k:'back'})});
+document.querySelectorAll('[data-k]').forEach(b=>b.addEventListener('click',()=>{send({t:'key',k:b.dataset.k});tick()}));
+
+/* ---------- drive ---------- */
+let gas=0,brk=0,off=0,sign=1,range=90,steer=0,raw=0,detent=0,atLock=false,rumble=0;
+function hold(el,fn){
+  el.addEventListener('touchstart',e=>{e.preventDefault();el.classList.add('down');fn(true);tick()},{passive:false});
+  const up=e=>{e.preventDefault();el.classList.remove('down');fn(false)};
+  el.addEventListener('touchend',up,{passive:false});el.addEventListener('touchcancel',up,{passive:false});
+}
+hold($('gas'),d=>gas=d?1:0);hold($('brk'),d=>brk=d?1:0);
+const KEYMAP={hand:'space',up:'x',down:'z',reset:'insert'}; // keyboard keys for BeamNG
+document.querySelectorAll('[data-g]').forEach(el=>hold(el,d=>{const n=el.dataset.g;
+  if(KEYMAP[n])send({t:'gkey',k:KEYMAP[n],d});else send({t:'gbtn',n,d})}));
+const wrap=a=>{while(a>180)a-=360;while(a<-180)a+=360;return a};
+$('cal').onclick=()=>{off=raw;tick(2)};
+$('inv').onclick=()=>{sign*=-1;tick()};
+$('rng').oninput=e=>{range=+e.target.value;$('rv').textContent=range+'\u00b0'};
+function onMotion(e){
+  const g=e.accelerationIncludingGravity;if(!g||g.x==null)return;
+  raw=Math.atan2(g.x,g.y)*180/Math.PI;
+  const a=wrap(raw-off)*sign;steer=Math.max(-1,Math.min(1,a/range));
+  if(curView==='wheel'){
+    $('degv').textContent=(a<0?'\u2212':'+')+String(Math.round(Math.abs(a))).padStart(3,'0')+'\u00b0';
+    $('needle').style.left=(50+steer*50)+'%';
+    const d=Math.round(steer*8);if(d!==detent){detent=d;tick()}
+    const lock=Math.abs(steer)>=1;if(lock&&!atLock)tick(2);atLock=lock;
+  }
+}
+function onRumble(m){rumble=Math.max(m.l,m.s)}
+setInterval(()=>{if(rumble>0&&curView==='wheel')tick()},90);
+setInterval(()=>{if(curView==='wheel')send({t:'pad',s:steer,th:gas,br:brk})},16);
+
+/* ---------- start ---------- */
+layout();showGate();
+if(NATIVE){
+  const qs=new URLSearchParams(location.search),pc=qs.get('code');
+  if(pc)history.replaceState(null,'',location.pathname);
+  if(dev){hideGate();conn()}
+  else if(pc){showGate('Pairing...');doPair(pc,qs.get('name')||'iPhone')}
+}
+</script></body></html>
