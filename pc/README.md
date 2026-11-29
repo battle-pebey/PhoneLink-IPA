@@ -4,23 +4,34 @@ Phone = touchpad, PC screen, gyro steering wheel (virtual Xbox controller) for B
 
 ## Run on PC
 1. Run PhoneLink.exe (or `build.bat` to build it yourself).
-2. Open the iPhone app and scan the QR code.
-3. On the phone, create an account (name + password), then sign in.
+2. On the ACCOUNT tab, sign in with your email and a password (8+ characters).
+3. Sign in on the iPhone app with the **same email and password**. No QR code or address needed.
 
-## Accounts
-Set up at least one of these on the PC (SETUP tab), then reopen the phone app:
+Both stay signed in. The phone connects by itself whenever the PC is on, at home or away.
 
-**Email codes** (free): in your Google account turn on 2-Step Verification, create an App password
-(https://myaccount.google.com/apppasswords) and enter your Gmail address and that password. Press SEND TEST EMAIL.
+## Account
+There is no account server and no password reset. The two sides turn your email and password into the same secret
+key, so a typo on either side means they will not find each other: sign out and sign in again. Anyone who knows
+both can control your PC, so use a long password you use nowhere else. The password itself is not saved.
 
-**Sign in with Google** (free): at https://console.cloud.google.com create a project, set up the OAuth consent screen
-(add your testers or publish it), then Credentials > Create credentials > OAuth client ID >
-"TVs and Limited Input devices". Enter the client ID and secret.
+For the phone to reach the PC:
+- the PC is awake (not asleep), signed in to Windows and online
+- PhoneLink is running (ACCOUNT tab > "Start PhoneLink when Windows starts", turned on at first sign-in)
+- for use away from home, CONNECT tab > Internet is ON
+- one PC per account (with two, the phone connects to whichever reported last)
 
-Until one is set up, accounts are a plain name and password and are NOT verified.
-The PEOPLE tab shows who is online and lets you block or delete accounts. Any paired phone with a real email can
-create an account, so also remove the device to lock someone out. SETUP values are stored unencrypted in
-`%APPDATA%\PhoneLink\settings.json`; never put them in this repo.
+SIGN OUT on the phone forgets that phone. SIGN OUT on the PC disconnects all account phones. To keep one phone out,
+BLOCK it on the CONNECT tab (a removed phone that still knows the password can come back); if the password may be
+known to someone else, sign out and use a new one.
+
+**Email codes** (optional, free): to have the PC prove the address is real, turn on 2-Step Verification in your
+Gmail account, create an App password (https://myaccount.google.com/apppasswords), enter both on the SETUP tab and
+press SEND TEST EMAIL. Without this the address is only checked for its format. SETUP values are stored
+unencrypted in `%APPDATA%\PhoneLink\settings.json`; never put them in this repo.
+
+## QR code (other people, or without an account)
+CONNECT tab > scan the QR code with the app. That phone then creates its own name or email account on the PC.
+The PEOPLE tab shows who is online and lets you block or delete accounts.
 
 ## TV tab
 Portrait remote: media keys, volume, arrows, streaming sites and Close tab. It controls the PC, not a TV set.

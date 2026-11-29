@@ -7,7 +7,7 @@ if sys.stderr is None:
 import tkinter as tk
 from tkinter import ttk, messagebox
 from PIL import Image, ImageTk
-import ai, auth, core
+import ai, auth, core, startup
 
 BG, PANEL, LINE, INK, DIM = "#0f0f0e", "#171715", "#2e2e29", "#e9e6dc", "#8a867a"
 AMBER, RED, GREEN = "#ffb000", "#e5533d", "#7fd26a"
@@ -43,11 +43,15 @@ class App(tk.Tk):
         self._qr_text = self._qr_img = None
         self._sigs = {}
         self._ai_name = None
+        self._acct_busy, self._acct_result, self._acct_note, self._acct_view = False, None, "", None
+        self._apply_autostart()
         threading.Thread(target=self._find_ai, daemon=True).start()
         self._style()
         self._build()
-        self.protocol("WM_DELETE_WINDOW", lambda: os._exit(0))
+        self.protocol("WM_DELETE_WINDOW", self._close)
         self._poll()
+        if "--minimized" in sys.argv:
+            self.iconify()
 
     # ---------- UI ----------
     def _style(self):
@@ -64,7 +68,7 @@ class App(tk.Tk):
     def section(self, parent, num, title):
         f = tk.Frame(parent, bg=BG)
         f.pack(fill="x", padx=22, pady=(12, 0))
-        tk.Label(f, text=f"{num}  {title.upper()}", bg=BG, fg=AMBER, font=(MONO, 9, "bold")).pack(anchor="w", pady=(0, 8))
+        tk.Label(f, text=f"{num}  {title.upper()}".strip(), bg=BG, fg=AMBER, font=(MONO, 9, "bold")).pack(anchor="w", pady=(0, 8))
         return f
 
     def label(self, parent, text="", fg=DIM, font=(SANS, 9), **kw):
@@ -93,11 +97,15 @@ class App(tk.Tk):
 
         book = ttk.Notebook(self)
         book.pack(fill="both", expand=True, padx=8, pady=(0, 8))
-        connect, people, setup = tk.Frame(book, bg=BG), tk.Frame(book, bg=BG), tk.Frame(book, bg=BG)
+        account, connect, people, setup = (tk.Frame(book, bg=BG) for _ in range(4))
+        book.add(account, text="ACCOUNT")
         book.add(connect, text="CONNECT")
         book.add(people, text="PEOPLE")
         book.add(setup, text="SETUP")
         self._build_setup(setup)
+        self._build_account(account)
+        if self.S.account_email():
+            book.select(connect)
 
         f = self.section(connect, "01", "Pair a phone")
         row = tk.Frame(f, bg=BG); row.pack(fill="x")
@@ -144,15 +152,139 @@ class App(tk.Tk):
         link.pack(side="left")
         link.bind("<Button-1>", lambda e: __import__("webbrowser").open("https://icon-icons.com/authors/10-icons8"))
 
+    def _build_account(self, parent):
+        f = self.section(parent, "00", "Your account")
+        self.label(f, "Sign in here and in the iPhone app with the same email and password.\n"
+                   "The phone then connects by itself whenever this PC is on.", wraplength=490,
+                   anchor="w").pack(anchor="w", pady=(0, 10))
+
+        def entry(box, text, secret=False):
+            row = tk.Frame(box, bg=BG); row.pack(fill="x", pady=2)
+            self.label(row, text, width=20, anchor="w").pack(side="left")
+            e = tk.Entry(row, bg=PANEL, fg=INK, insertbackground=INK, relief="flat", font=(SANS, 11),
+                         show="*" if secret else "")
+            e.pack(side="left", fill="x", expand=True, ipady=5)
+            e.bind("<Return>", lambda ev: self._account_submit())
+            return e
+
+        self.acct_out = tk.Frame(f, bg=BG)
+        self.email_in = entry(self.acct_out, "Email")
+        self.pass_in = entry(self.acct_out, "Password (8+)", True)
+        self.pass2_in = entry(self.acct_out, "Password again", True)
+        self.code_box = tk.Frame(self.acct_out, bg=BG)
+        self.code_in = entry(self.code_box, "Code from email")
+        self.signin_btn = self.button(self.acct_out, "SIGN IN", self._account_submit)
+        self.signin_btn.pack(anchor="w", pady=(8, 0))
+
+        self.acct_in = tk.Frame(f, bg=BG)
+        self.who_lbl = self.label(self.acct_in, fg=GREEN, font=(SANS, 13, "bold"), anchor="w", wraplength=490)
+        self.who_lbl.pack(anchor="w", pady=(0, 10))
+        self.button(self.acct_in, "SIGN OUT", self._account_out, True).pack(anchor="w")
+
+        self.acct_lbl = self.label(f, fg=AMBER, wraplength=490, anchor="w")
+        self.acct_lbl.pack(side="bottom", fill="x", pady=(10, 0))
+
+        f = self.section(parent, "  ", "Stay available")
+        self.auto_var = tk.BooleanVar(value=bool(self.S.settings.get("autostart")))
+        tk.Checkbutton(f, text="Start PhoneLink when Windows starts", variable=self.auto_var, command=self._toggle_auto,
+                       bg=BG, fg=INK, selectcolor=PANEL, activebackground=BG, activeforeground=INK, bd=0,
+                       highlightthickness=0, state="normal" if startup.supported() else "disabled").pack(anchor="w")
+        self.label(f, "The PC must be awake, signed in to Windows and online. A sleeping PC cannot be reached.",
+                   wraplength=490, anchor="w").pack(anchor="w", pady=(4, 0))
+
+    def _show_account(self):
+        email = self.S.account_email()
+        if email != self._acct_view:
+            self._acct_view = email
+            self.acct_in.pack_forget(); self.acct_out.pack_forget()
+            if email:
+                self.who_lbl.config(text="Signed in as " + email)
+                self.acct_in.pack(fill="x")
+            else:
+                self.code_box.pack_forget()
+                self.signin_btn.config(text="SIGN IN")
+                self.acct_out.pack(fill="x")
+        self.acct_lbl.config(text=self._acct_note)
+
+    def _account_submit(self):
+        if self._acct_busy or self.S.account_email():
+            return
+        if self.code_box.winfo_manager():
+            code = self.code_in.get()
+            work = lambda: self.S.account_confirm(code)
+        else:
+            email, password = self.email_in.get(), self.pass_in.get()
+            if password != self.pass2_in.get():
+                self._acct_note = "The two passwords are different."
+                return
+            work = lambda: self.S.account_begin(email, password)
+        self._acct_busy, self._acct_note = True, "Working..."
+
+        def go():
+            try:
+                self._acct_result = work()
+            except Exception as e:
+                self._acct_result = f"Error: {e}"
+        threading.Thread(target=go, daemon=True).start()
+
+    def _account_done(self, result):
+        self._acct_busy = False
+        if result == "ok":
+            for box in (self.pass_in, self.pass2_in, self.code_in):
+                box.delete(0, "end")
+            self._acct_note = "Now sign in on the iPhone app with the same email and password."
+            if self.S.settings.get("autostart") is None:
+                self.auto_var.set(True)
+                self._toggle_auto()
+        elif result == "code":
+            self.code_box.pack(fill="x", before=self.signin_btn)
+            self.signin_btn.config(text="CONFIRM CODE")
+            self._acct_note = "We emailed you a 6-digit code. Check spam too."
+        else:
+            if result == "expired":
+                self.code_box.pack_forget()
+                self.signin_btn.config(text="SIGN IN")
+            self._acct_note = {
+                "bademail": "Enter a real email address.", "badpass": "Use a password of at least 8 characters.",
+                "wait": "Wait a minute before asking for another code.", "badcode": "Wrong code.",
+                "mailfail": "Could not send the email. Check SETUP.", "expired": "The code expired. Sign in again.",
+                "blocked": "This account is blocked (see PEOPLE)."}.get(result, result)
+
+    def _account_out(self):
+        if messagebox.askyesno("Sign out", "Sign out on this PC? Phones signed in to this account are disconnected."):
+            self.S.account_sign_out()
+            self._acct_note = "Signed out."
+
+    def _apply_autostart(self):
+        if startup.supported() and self.S.settings.get("autostart") is not None:
+            try:
+                startup.set_autostart(self.S.settings["autostart"])     # also follows a moved exe
+            except OSError:
+                pass
+
+    def _toggle_auto(self):
+        self.S.settings["autostart"] = bool(self.auto_var.get())
+        self.S.save_settings()
+        self._apply_autostart()
+
+    def _close(self):
+        if self.S.account_email():
+            keep = messagebox.askyesnocancel("PhoneLink", "Keep running so your phone can still connect?\n\n"
+                                             "Yes: minimize to the taskbar\nNo: quit PhoneLink")
+            if keep is None:
+                return
+            if keep:
+                self.iconify()
+                return
+        os._exit(0)
+
     def _build_setup(self, parent):
         self.fields = {}
         for num, title, note, rows in (
-            ("07", "Google sign-in", "OAuth client of type 'TVs and Limited Input devices' from console.cloud.google.com",
-             (("google_client_id", "Client ID", False), ("google_client_secret", "Client secret", True))),
-            ("08", "Email codes", "A Gmail address and an App password (not your normal password)",
+            ("07", "Email codes", "Optional: a code is emailed to prove an address. Needs a Gmail address and an App password.",
              (("mail_user", "Email address", False), ("mail_password", "App password", True),
               ("mail_host", "Mail server (empty = Gmail)", False))),
-            ("09", "AI", "Ollama on this PC needs nothing here. Cloudflare needs your account ID and a Workers AI token.",
+            ("08", "AI", "Ollama on this PC needs nothing here. Cloudflare needs your account ID and a Workers AI token.",
              (("ollama_model", "Ollama model (empty = first)", False), ("cf_account", "Cloudflare account ID", False),
               ("cf_token", "Cloudflare API token", True)))):
             f = self.section(parent, num, title)
@@ -214,7 +346,7 @@ class App(tk.Tk):
         if self.S.remote_enabled:
             self.S.set_remote(False)
         elif messagebox.askokcancel("Internet access", "This makes PhoneLink reachable from the internet through a private "
-                                    "Cloudflare link.\n\nControlling the PC needs a paired phone and a signed-in account. "
+                                    "Cloudflare link.\n\nControlling the PC needs your account or a paired phone. "
                                     "Turn it off any time.\n\nTurn on?"):
             self.S.set_remote(True)
 
@@ -225,7 +357,8 @@ class App(tk.Tk):
 
     def _remove(self):
         did = self._pick(self.tree, "a device")
-        if did and messagebox.askyesno("Remove device", "Remove this phone? It will need to pair again."):
+        if did and messagebox.askyesno("Remove device", "Remove this phone? A phone signed in to your account can come back by "
+                                   "itself: use BLOCK to keep it out."):
             self.S.remove(did)
 
     def _toggle_user(self):
@@ -261,6 +394,8 @@ class App(tk.Tk):
             txt, color = f"SERVER ERROR: {S.error}", RED
         elif online:
             txt, color = "PAIRED  /  " + ", ".join(online).upper() + " ONLINE", GREEN
+        elif S.account_email():
+            txt, color = "SIGNED IN  /  WAITING FOR PHONE", AMBER
         elif snap:
             txt, color = "PAIRED  /  WAITING FOR PHONE", AMBER
         elif S.pairing:
@@ -268,6 +403,11 @@ class App(tk.Tk):
         else:
             txt, color = "NOT PAIRED  /  PAIRING IS OFF", RED
         self.status.config(text="●  " + txt, fg=color)
+
+        if self._acct_result is not None:
+            result, self._acct_result = self._acct_result, None
+            self._account_done(result)
+        self._show_account()
 
         link = S.pair_link()
         if link:
@@ -313,4 +453,5 @@ class App(tk.Tk):
 
 
 if __name__ == "__main__":
-    App().mainloop()
+    if not startup.already_running():
+        App().mainloop()

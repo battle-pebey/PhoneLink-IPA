@@ -3,7 +3,7 @@ import asyncio, ctypes, datetime, hashlib, hmac, io, ipaddress, json, os, re, se
 import urllib.request, webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from aiohttp import web, WSMsgType
-import accounts, ai, auth
+import accounts, ai, auth, link
 
 HTTPS_PORT, HTTP_PORT = 8443, 8080
 IS_WIN = sys.platform == "win32"
@@ -351,6 +351,16 @@ def _h(t):
     return hashlib.sha256(t.encode()).hexdigest()
 
 
+def write_json(path, data):
+    """Replace the file in one step, so closing the program mid-save never signs everyone out."""
+    try:
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=1)
+        os.replace(path + ".tmp", path)
+    except OSError:
+        pass
+
+
 class State:
     def __init__(self, path=None):
         self.lock = threading.RLock()
@@ -368,7 +378,8 @@ class State:
         self.sessions = {}    # ws -> account name (signed-in connections only)
         self.accounts = accounts.Accounts(os.path.dirname(os.path.abspath(self.path)))
         self.codes = auth.Codes()
-        self.google_flows = {}   # device id -> {"id", "code", "url"}
+        self.nonces = {}      # used account-link nonces -> expiry
+        self.publish_now = threading.Event()
         self.remote_url, self.remote_status = "", "Off"
         self.tunnel_proc = None
         self.publish_ok = None
@@ -392,16 +403,12 @@ class State:
 
     # --- persistence
     def save(self):
-        try:
-            json.dump(self.devices, open(self.path, "w"), indent=1)
-        except OSError:
-            pass
+        with self.lock:
+            write_json(self.path, self.devices)
 
     def save_settings(self):
-        try:
-            json.dump(self.settings, open(self.settings_path, "w"), indent=1)
-        except OSError:
-            pass
+        with self.lock:
+            write_json(self.settings_path, self.settings)
 
     def set_remote(self, on):
         self.remote_enabled = bool(on)
@@ -464,6 +471,8 @@ class State:
             self.end_account(name)
 
     def remove_account(self, name):
+        if name.lower() == self.account_email():    # deleting the PC's own account signs the PC out
+            self.account_sign_out()
         self.accounts.remove(name)
         self.end_account(name)
 
@@ -474,51 +483,127 @@ class State:
     def need_verified(self):
         return any(self.methods().values())
 
-    def tell_device(self, did, message):
-        if self.loop:
-            with self.lock:
-                live = list(self.online.get(did, ()))
-            for w in live:
-                asyncio.run_coroutine_threadsafe(w.send_json(message), self.loop)
+    # --- the PC's own account (the same email and password as on the phone)
+    def account_email(self):
+        return (self.settings.get("account") or {}).get("email", "")
 
-    def google_begin(self, did, device):
-        """Blocking. Starts Google sign-in; a background thread finishes it even if the phone leaves the app."""
-        settings = dict(self.settings)
-        start = auth.google_start(settings)
-        flow = {"id": secrets.token_hex(8), "code": str(start["user_code"]), "url": start["verification_url"]}
-        self.google_flows[did] = flow
+    def account_begin(self, email, password):
+        """Blocking. Returns "ok", "code" (a code was emailed) or a reason."""
+        email = link.clean_email(email)
+        if not auth.is_email(email):
+            return "bademail"
+        if not 8 <= len(password) <= 128:
+            return "badpass"
+        room, key = link.derive(email, password)
+        if not self.methods()["email"]:
+            return self._set_account(email, room, key)
+        code = self.codes.start("pc", email, room, key)
+        if not code:
+            return "wait"
+        try:
+            auth.send_mail(self.settings, email, "Your PhoneLink code",
+                           f"Your PhoneLink code is {code}\n\nIt works for 10 minutes.")
+        except Exception as e:
+            self.codes.cancel("pc")
+            self.accounts.log(None, HOST, f"could not send email: {e}")
+            return "mailfail"
+        return "code"
 
-        def mine():
-            return self.google_flows.get(did, {}).get("id") == flow["id"] and did in self.devices
+    def account_confirm(self, code):
+        data, why = self.codes.check("pc", code.strip())
+        if why:
+            return why
+        if not self.accounts.add_verified(data["email"]):
+            return "blocked"
+        return self._set_account(data["email"], data["salt"], data["hash"])
 
-        def wait():
-            try:
-                email = auth.google_wait(settings, start, mine)
-                if not email or not mine():
-                    return
-                self.google_flows.pop(did, None)
-                if not self.accounts.add_verified(email):
-                    self.tell_device(did, {"t": "login", "ok": False, "why": "blocked"})
-                    return
-                with self.lock:
-                    self.devices[did]["user"] = email
-                    self.save()
-                    for w in self.online.get(did, ()):
-                        self.sessions[w] = email
-                self.accounts.log(email, device, "signed in with Google")
-                self.tell_device(did, {"t": "login", "ok": True, "user": email})
-            except Exception as e:
-                if mine():
-                    self.google_flows.pop(did, None)
-                    self.accounts.log(None, device, f"Google sign-in failed: {e}")
-                    self.tell_device(did, {"t": "login", "ok": False, "why": "google", "detail": str(e)[:200]})
+    def _set_account(self, email, room, key):
+        self.account_sign_out()
+        if not self.accounts.add_linked(email):
+            return "blocked"
+        with self.lock:
+            self.settings["account"] = {"email": email, "room": room, "key": key}
+            self.save_settings()
+        self.accounts.log(email, HOST, "signed in on the PC")
+        self.publish_now.set()
+        return "ok"
 
-        threading.Thread(target=wait, daemon=True).start()
-        return flow
+    def account_sign_out(self):
+        with self.lock:
+            old = self.settings.pop("account", None)
+            if not old:
+                return
+            self.save_settings()
+            linked = [i for i, d in self.devices.items() if d.get("linked")]
+        for did in linked:
+            self.remove(did)
+        self.end_account(old["email"])
+        self.accounts.log(old["email"], HOST, "signed out on the PC")
+
+    def link_device(self, ip, j):
+        """A phone signed in to the same account asks to be let in. Returns (ok, info or reason)."""
+        now = time.time()
+        ts, nonce, install = str(j.get("ts", ""))[:12], str(j.get("nonce", ""))[:64], str(j.get("install", ""))[:64]
+        name = str(j.get("name", ""))[:30] or "Phone"
+        with self.lock:
+            count, since = self.fails.get("link:" + ip, (0, now))
+            if now - since > 60:
+                count, since = 0, now
+            if count >= 10:
+                return False, "locked"
+            account = self.settings.get("account")
+            good = bool(account) and hmac.compare_digest(
+                str(j.get("proof", "")).encode(), link.proof(account["key"], "phone", ts, nonce).encode())
+            if not good or len(nonce) < 16 or len(install) < 8:
+                self.fails["link:" + ip] = (count + 1, since)
+                return False, "nomatch"
+            self.nonces = {n: t for n, t in self.nonces.items() if t > now}
+            if not ts.isdigit() or abs(now - int(ts)) > 300:
+                return False, "clock"
+            if nonce in self.nonces:
+                return False, "replay"
+            self.nonces[nonce] = now + 700
+            email = account["email"]
+            did = next((i for i, d in self.devices.items() if d.get("install") == install), None)
+            if did and not self.devices[did]["allowed"]:
+                return False, "blocked"
+            if not self.accounts.add_linked(email):
+                return False, "blocked"
+            did = did or secrets.token_hex(6)
+            tok = secrets.token_urlsafe(24)
+            self.devices[did] = {"added": now, **self.devices.get(did, {}), "name": name, "hash": _h(tok),
+                                 "allowed": True, "last_seen": now, "linked": email, "install": install}
+            self.fails.pop("link:" + ip, None)
+            self.save()
+        self.accounts.log(email, name, "linked with the account")
+        return True, {"id": did, "token": tok, "pc": HOST, "check": link.proof(account["key"], "pc", ts, nonce)}
+
+    def resume(self, did):
+        """The account this device stays signed in to, or None."""
+        with self.lock:
+            d = self.devices.get(did, {})
+            mine, linked = self.account_email(), d.get("linked")
+        if linked:
+            return mine if linked == mine and self.accounts.active(mine) else None
+        user = d.get("user")
+        if not user:
+            return None
+        need = self.need_verified() and user.lower() != mine     # the PC's own account is trusted
+        return user if self.accounts.active(user, need) else None
 
     def login(self, did, device, name, password, create):
         """Blocking. Returns the reply to send; signing in itself is done by the caller."""
         verify, name = self.methods(), name.strip()
+        account = self.settings.get("account")
+        if account and not create and name.lower() == account["email"]:
+            if self.accounts._locked("d:" + did):
+                return {"ok": False, "why": "locked"}
+            if not hmac.compare_digest(link.derive(name, password)[1], account["key"]):
+                self.accounts._fail("d:" + did)
+                return {"ok": False, "why": "wrong"}
+            if not self.accounts.add_linked(account["email"]):
+                return {"ok": False, "why": "blocked"}
+            return {"ok": True, "user": account["email"]}
         if not any(verify.values()):
             ok, info = self.accounts.sign_in(name, password, create, did)
             return {"ok": True, "user": info} if ok else {"ok": False, "why": info}
@@ -531,8 +616,6 @@ class State:
             if ok and not self.accounts.active(info, True):
                 return {"ok": False, "why": "unverified"}
             return {"ok": True, "user": info} if ok else {"ok": False, "why": info}
-        if not verify["email"]:
-            return {"ok": False, "why": "use_google"}
         if not 6 <= len(password) <= 128:
             return {"ok": False, "why": "badpass"}
         if user and user.get("verified") and user.get("hash"):
@@ -713,6 +796,20 @@ def make_app(S):
             return web.json_response({"ok": True, **info})
         return web.json_response({"ok": False, "why": info}, status=403)
 
+    async def link_route(r):
+        try:
+            j = await r.json()
+            assert isinstance(j, dict)
+        except Exception:
+            return web.json_response({"ok": False, "why": "bad"}, status=400)
+        ip = r.remote or "?"
+        if ip in ("127.0.0.1", "::1"):
+            ip = r.headers.get("CF-Connecting-IP", ip)
+        ok, info = S.link_device(ip, j)
+        if ok:
+            return web.json_response({"ok": True, **info})
+        return web.json_response({"ok": False, "why": info}, status=403)
+
     async def ws_handler(r):
         S.loop = asyncio.get_running_loop()
         ws = web.WebSocketResponse(heartbeat=20, compress=False)  # JPEGs don't compress; skip the delay
@@ -725,15 +822,14 @@ def make_app(S):
             return ws
         S.connect(did, ws)
         device = S.devices[did]["name"]
-        user = S.devices[did].get("user")
-        if user and S.accounts.active(user, S.need_verified()):
+        linked = bool(S.devices[did].get("linked"))
+        user = S.resume(did)
+        if user:
             S.sign_in(did, ws, user)
-        else:
-            user = None
         S.accounts.log(user, device, "connected")
         await ws.send_json({"t": "auth", "ok": True, "pc": HOST, "gamepad": pad is not None, "user": user,
-                            "methods": S.methods(), "pending": None if user else S.codes.email_for(did),
-                            "google": None if user else S.google_flows.get(did)})
+                            "methods": S.methods(), "linked": linked,
+                            "pending": None if user else S.codes.email_for(did)})
         stream = ScreenStream()
         screen_task = ai_task = None
         pending = None          # (id, steps) waiting for the person to tap Run
@@ -785,15 +881,9 @@ def make_app(S):
                 try:
                     m = json.loads(msg.data)
                     t = m.get("t")
-                    if t in ("login", "verify", "google"):
+                    if t in ("login", "verify"):
                         loop = asyncio.get_running_loop()
                         try:
-                            if t == "google":
-                                if not S.methods()["google"]:
-                                    raise RuntimeError("Google sign-in is not set up on the PC")
-                                flow = await loop.run_in_executor(None, S.google_begin, did, device)
-                                await ws.send_json({"t": "google", "code": flow["code"], "url": flow["url"]})
-                                continue
                             if t == "login":
                                 reply = await loop.run_in_executor(
                                     None, S.login, did, device, str(m.get("u", ""))[:254],
@@ -802,7 +892,6 @@ def make_app(S):
                                 reply = await loop.run_in_executor(None, S.confirm_code, did, str(m.get("code", ""))[:12])
                             if reply["ok"]:
                                 S.sign_in(did, ws, reply["user"])
-                                S.google_flows.pop(did, None)
                                 S.accounts.log(reply["user"], device, "signed in")
                             else:
                                 S.accounts.log(str(m.get("u", ""))[:60], device, "sign-in: " + reply["why"])
@@ -819,6 +908,8 @@ def make_app(S):
                         stop_screen(); release(); pending = None
                         S.sign_out(did, ws)
                         await ws.send_json({"t": "logged_out"})
+                        if linked:              # signing out of a linked phone forgets it completely
+                            S.remove(did)
                     elif t == "move":
                         mouse.move(m["dx"], m["dy"])
                     elif t == "scroll":
@@ -882,7 +973,7 @@ def make_app(S):
         return web.Response(text="ok")
 
     app = web.Application()
-    app.add_routes([web.get("/", index), web.get("/ping", ping), web.post("/pair", pair), web.get("/ws", ws_handler)])
+    app.add_routes([web.get("/", index), web.get("/ping", ping), web.post("/pair", pair), web.post("/link", link_route), web.get("/ws", ws_handler)])
     app.router.add_static("/", res("web"), show_index=False)
     return app
 
@@ -993,8 +1084,8 @@ def endpoint_payload(S):
     return {"wan": S.remote_url, "lan": f"https://{local_ip()}:{HTTPS_PORT}"}
 
 
-def _publish(S, payload):
-    req = urllib.request.Request(f"https://ntfy.sh/pl-{S.room}", data=json.dumps(payload).encode(), method="POST")
+def _publish(room, payload):
+    req = urllib.request.Request(f"https://ntfy.sh/pl-{room}", data=json.dumps(payload).encode(), method="POST")
     urllib.request.urlopen(req, timeout=10).read()
 
 
@@ -1004,13 +1095,17 @@ def publisher_loop(S):
         try:
             if S.running:
                 p = endpoint_payload(S)
-                if p != last or time.time() - last_t > 1800:
-                    _publish(S, dict(p, t=int(time.time())))
-                    last, last_t = p, time.time()
+                account = (S.settings.get("account") or {}).get("room")
+                state = (p, account)
+                if state != last or time.time() - last_t > 1800:
+                    for room in filter(None, (S.room, account)):
+                        _publish(room, dict(p, t=int(time.time())))
+                    last, last_t = state, time.time()
                     S.publish_ok = True
         except Exception:
             S.publish_ok = False
-        time.sleep(20)
+        S.publish_now.wait(10)
+        S.publish_now.clear()
 
 
 def start(S):

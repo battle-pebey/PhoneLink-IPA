@@ -30,6 +30,28 @@ enum Store {
         get { d.string(forKey: "pendingCode") ?? "" }
         set { d.set(newValue, forKey: "pendingCode") }
     }
+    /// The signed-in account. Only the derived keys are kept, never the password.
+    static var email: String {
+        get { d.string(forKey: "email") ?? "" }
+        set { d.set(newValue, forKey: "email") }
+    }
+    static var accountRoom: String {
+        get { d.string(forKey: "accountRoom") ?? "" }
+        set { d.set(newValue, forKey: "accountRoom") }
+    }
+    static var accountKey: String {
+        get { d.string(forKey: "accountKey") ?? "" }
+        set { d.set(newValue, forKey: "accountKey") }
+    }
+    static var signedIn: Bool { !accountRoom.isEmpty && !accountKey.isEmpty }
+    /// So the PC lists this phone once, however often it signs in again.
+    static var install: String {
+        if let s = d.string(forKey: "install") { return s }
+        let s = UUID().uuidString
+        d.set(s, forKey: "install")
+        return s
+    }
+    static func clearAccount() { email = ""; accountRoom = ""; accountKey = "" }
     /// {"id":"...","token":"..."} given to this phone when it paired
     static var dev: String? {
         get { d.string(forKey: "dev") }
@@ -98,6 +120,33 @@ enum Finder {
         return nil
     }
 
+    enum LinkResult { case ok(String), refused(String), unreachable }
+
+    /// Prove to the PC that this phone is signed in to the same account, and check the PC is too.
+    static func link(_ base: URL, key: String) async -> LinkResult {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 10
+        let s = URLSession(configuration: cfg, delegate: LANTrust(), delegateQueue: nil)
+        guard let u = URL(string: "/link", relativeTo: base)?.absoluteURL else { return .unreachable }
+        let ts = String(Int(Date().timeIntervalSince1970))
+        let nonce = UUID().uuidString
+        let name = await MainActor.run { UIDevice.current.model }
+        let body = ["ts": ts, "nonce": nonce, "name": name, "install": Store.install,
+                    "proof": AccountKeys.proof(key: key, side: "phone", ts: ts, nonce: nonce)]
+        var req = URLRequest(url: u)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        guard let (data, _) = try? await s.data(for: req),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return .unreachable }
+        guard o["ok"] as? Bool == true else { return .refused(o["why"] as? String ?? "") }
+        guard let id = o["id"] as? String, let token = o["token"] as? String,
+              o["check"] as? String == AccountKeys.proof(key: key, side: "pc", ts: ts, nonce: nonce),
+              let dev = try? JSONSerialization.data(withJSONObject: ["id": id, "token": token, "linked": true]),
+              let text = String(data: dev, encoding: .utf8) else { return .refused("nomatch") }
+        return .ok(text)
+    }
+
     static func pageURL(_ base: URL) -> URL {
         var c = URLComponents(url: base, resolvingAgainstBaseURL: false)!
         c.path = "/"
@@ -113,23 +162,68 @@ enum Finder {
 
 @MainActor
 final class Model: ObservableObject {
-    enum Phase: Equatable { case scan, finding, web(URL), failed(String) }
+    enum Phase: Equatable { case signIn, scan, finding, web(URL), failed(String) }
     @Published var phase: Phase
+    @Published var busy = false
+    @Published var note = ""
+    /// Raised on every change of plan, so a slow, older search cannot overwrite a newer one.
+    private var turn = 0
 
-    init() { phase = Store.room.isEmpty ? .scan : .finding }
+    private var known: Bool { Store.signedIn || !Store.room.isEmpty }
 
-    func start() { if !Store.room.isEmpty { connect() } }
+    init() { phase = Store.signedIn || !Store.room.isEmpty ? .finding : .signIn }
+
+    func start() { if known { connect() } }
+
+    private enum Found { case page(URL), problem(String), stale }
+
+    private func locate() async -> Found {
+        let mine = turn
+        let account = Store.signedIn
+        let base = await Finder.find(room: account ? Store.accountRoom : Store.room)
+        guard mine == turn else { return .stale }
+        guard let base else {
+            return .problem(account
+                ? "Can't find your PC. It must be on and online, with PhoneLink open and signed in to \(Store.email) with the same password."
+                : "Can't find your PC. Make sure PhoneLink is open on it and it has internet.")
+        }
+        if account, Store.dev == nil {
+            let result = await Finder.link(base, key: Store.accountKey)
+            guard mine == turn else { return .stale }
+            switch result {
+            case .ok(let dev): Store.dev = dev
+            case .unreachable: return .problem("Found your PC but could not reach it.")
+            case .refused(let why):
+                switch why {
+                case "blocked": return .problem("This phone or account is blocked on the PC.")
+                case "clock": return .problem("The clocks on the phone and PC differ. Set both to automatic time.")
+                case "locked": return .problem("Too many tries. Wait a minute.")
+                default: return .problem("The PC is not signed in to \(Store.email) with the same password.")
+                }
+            }
+        }
+        return .page(Finder.pageURL(base))
+    }
 
     func connect() {
+        turn += 1
         phase = .finding
-        let room = Store.room
         Task {
-            if let base = await Finder.find(room: room) { phase = .web(Finder.pageURL(base)) }
-            else { phase = .failed("Can't find your PC. Make sure PhoneLink is open on it and it has internet.") }
+            switch await locate() {
+            case .page(let url): phase = .web(url)
+            case .problem(let why): phase = .failed(why)
+            case .stale: break
+            }
         }
     }
 
-    /// Coming back to the app: if the PC moved (restart gives a new internet address), find it again.
+    /// While "PC not found" is showing, keep looking so it connects as soon as the PC is on.
+    func retryQuietly() async {
+        guard case .failed = phase else { return }
+        if case .page(let url) = await locate(), case .failed = phase { phase = .web(url) }
+    }
+
+    /// If the PC moved (a restart or a new network gives a new address), find it again.
     func recheck() {
         guard case .web(let url) = phase else { return }
         Task {
@@ -139,11 +233,41 @@ final class Model: ObservableObject {
         }
     }
 
+    func pageFailed() {
+        turn += 1
+        phase = .failed("The connection to your PC dropped.")
+    }
+
+    /// The PC no longer knows this phone: with an account, simply sign in to it again.
+    func deviceRejected() {
+        Store.dev = nil
+        if Store.signedIn { connect() }
+    }
+
+    func signIn(email: String, password: String) {
+        let email = AccountKeys.clean(email)
+        guard email.range(of: "^[a-z0-9._%+-]+@[a-z0-9-]+(\\.[a-z0-9-]+)+$", options: .regularExpression) != nil
+        else { note = "Enter a real email address."; return }
+        guard password.count >= 8 else { note = "The password has at least 8 characters."; return }
+        busy = true; note = ""
+        Task {
+            let keys = await Task.detached(priority: .userInitiated) {
+                AccountKeys.derive(email: email, password: password)
+            }.value
+            busy = false
+            guard let keys else { note = "Could not sign in."; return }
+            Store.room = ""; Store.dev = nil; Store.pendingCode = ""
+            Store.email = email; Store.accountRoom = keys.room; Store.accountKey = keys.key
+            connect()
+        }
+    }
+
     /// phonelink://pair?room=...&code=...   (from the PC's QR code)
     func handleLink(_ url: URL) {
         guard url.scheme == "phonelink",
               let c = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let room = c.queryItems?.first(where: { $0.name == "room" })?.value, !room.isEmpty else { return }
+        Store.clearAccount()
         Store.room = room
         Store.pendingCode = c.queryItems?.first(where: { $0.name == "code" })?.value ?? ""
         Store.dev = nil
@@ -152,9 +276,14 @@ final class Model: ObservableObject {
 
     func scanned(_ s: String) { if let u = URL(string: s) { handleLink(u) } }
 
-    func forget() {
+    func scan() { turn += 1; phase = .scan }
+
+    func signOut() {
+        turn += 1
+        Store.clearAccount()
         Store.room = ""; Store.dev = nil; Store.pendingCode = ""
-        phase = .scan
+        note = ""
+        phase = .signIn
     }
 }
 
@@ -200,6 +329,8 @@ struct RootView: View {
         ZStack {
             Color.plBg.ignoresSafeArea()
             switch m.phase {
+            case .signIn:
+                SignInScreen()
             case .scan:
                 ScanScreen()
             case .finding:
@@ -207,7 +338,7 @@ struct RootView: View {
             case .failed(let msg):
                 MessageScreen(tag: "NO LINK", title: "PC not found", detail: msg, spinner: false, retry: true)
             case .web(let url):
-                PhoneLinkWeb(url: url, onForget: { m.forget() })
+                PhoneLinkWeb(url: url, model: m)
                     .id(url)
                     .ignoresSafeArea()
             }
@@ -217,7 +348,9 @@ struct RootView: View {
             m.start()
         }
         .onOpenURL { m.handleLink($0) }
-        .onChange(of: scenePhase) { p in if p == .active { m.recheck() } }
+        .onChange(of: scenePhase) { p in
+            if p == .active { m.recheck() }
+        }
     }
 }
 
@@ -237,8 +370,8 @@ struct MessageScreen: View {
                         Text("RETRY").font(mono(13, .bold)).tracking(1.5).padding(.horizontal, 22).padding(.vertical, 12)
                             .background(Color.plAmber).foregroundColor(.black).cornerRadius(5)
                     }
-                    Button { m.forget() } label: {
-                        Text("SCAN A NEW QR").font(mono(13, .bold)).tracking(1.5).padding(.horizontal, 18).padding(.vertical, 12)
+                    Button { m.signOut() } label: {
+                        Text(Store.signedIn ? "SIGN OUT" : "SIGN IN / NEW QR").font(mono(13, .bold)).tracking(1.5).padding(.horizontal, 18).padding(.vertical, 12)
                             .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.plLine)).foregroundColor(.plInk)
                     }
                 }.padding(.top, 8)
@@ -246,6 +379,65 @@ struct MessageScreen: View {
         }
         .frame(maxWidth: 420, alignment: .leading)
         .padding(30)
+        .task {
+            while retry && !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                if !Task.isCancelled { await m.retryQuietly() }
+            }
+        }
+    }
+}
+
+struct SignInScreen: View {
+    @EnvironmentObject var m: Model
+    @State private var email = ""
+    @State private var password = ""
+    @State private var show = false
+
+    private func submit() { if !m.busy { m.signIn(email: email, password: password) } }
+
+    private func box<V: View>(_ v: V) -> some View {
+        v.font(.system(size: 16)).foregroundColor(.plInk).padding(11)
+            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.plLine))
+    }
+
+    var body: some View {
+        ScrollView {
+            HStack(alignment: .top, spacing: 26) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("PHONELINK").font(mono(11, .bold)).foregroundColor(.plAmber).tracking(1.5)
+                    Text("Sign in").font(.system(size: 26, weight: .bold)).foregroundColor(.plInk)
+                    Text("Use the same email and password as in PhoneLink on your PC. You stay signed in, and the phone connects whenever the PC is on.")
+                        .font(.system(size: 13)).foregroundColor(.plDim).fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: 260, alignment: .leading)
+                VStack(alignment: .leading, spacing: 8) {
+                    box(TextField("Email", text: $email)
+                        .textContentType(.username).keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled())
+                    HStack(spacing: 8) {
+                        box(Group {
+                            if show { TextField("Password (8+)", text: $password) }
+                            else { SecureField("Password (8+)", text: $password) }
+                        }
+                        .textContentType(.password).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .onSubmit { submit() })
+                        Button(show ? "HIDE" : "SHOW") { show.toggle() }.font(mono(11, .bold)).foregroundColor(.plDim)
+                    }
+                    Button { submit() } label: {
+                        Text(m.busy ? "SIGNING IN..." : "SIGN IN").font(mono(13, .bold)).tracking(1.5)
+                            .frame(maxWidth: .infinity).padding(.vertical, 12)
+                            .background(Color.plAmber).foregroundColor(.black).cornerRadius(5)
+                    }.disabled(m.busy)
+                    if !m.note.isEmpty { Text(m.note).font(.system(size: 13)).foregroundColor(.plAmber) }
+                    Button("Scan the QR code instead") { m.scan() }
+                        .font(.system(size: 13)).foregroundColor(.plDim).padding(.top, 4)
+                }
+                .frame(maxWidth: 340)
+            }
+            .padding(.horizontal, 30).padding(.vertical, 24)
+            .frame(maxWidth: .infinity)
+        }
     }
 }
 
@@ -259,6 +451,7 @@ struct ScanScreen: View {
                 Text("Scan the code on your PC").font(.system(size: 26, weight: .bold)).foregroundColor(.plInk)
                 Text("Open PhoneLink on your PC, make sure Pairing is on, and point the camera at the square code. No address to type, and it works on any network.")
                     .font(.system(size: 14)).foregroundColor(.plDim).fixedSize(horizontal: false, vertical: true)
+                Button("Back to sign in") { m.signOut() }.font(.system(size: 13)).foregroundColor(.plAmber).padding(.top, 6)
             }
             .frame(maxWidth: 340, alignment: .leading)
             ZStack {
@@ -335,17 +528,16 @@ final class ScannerVC: UIViewController, AVCaptureMetadataOutputObjectsDelegate 
 
 struct PhoneLinkWeb: UIViewRepresentable {
     let url: URL
-    var onForget: () -> Void
+    let model: Model
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
         let uc = WKUserContentController()
-        for n in ["haptic", "changePC", "saveDev", "clearDev", "orient", "openURL"] { uc.add(context.coordinator, name: n) }
+        for n in ["haptic", "changePC", "saveDev", "clearDev", "orient", "signOut", "lost"] { uc.add(context.coordinator, name: n) }
         // hand the saved pairing to the page before it runs (the address changes, the pairing doesn't)
-        uc.addUserScript(WKUserScript(source: "window.__PL_DEV=\(Store.dev ?? "null");",
-                                      injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        uc.addUserScript(Self.devScript())
         cfg.userContentController = uc
         let web = WKWebView(frame: .zero, configuration: cfg)
         web.isOpaque = false
@@ -358,6 +550,11 @@ struct PhoneLinkWeb: UIViewRepresentable {
         context.coordinator.startMotion()
         web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
         return web
+    }
+
+    static func devScript() -> WKUserScript {
+        WKUserScript(source: "window.__PL_DEV=\(Store.dev ?? "null");",
+                     injectionTime: .atDocumentStart, forMainFrameOnly: true)
     }
 
     func updateUIView(_ web: WKWebView, context: Context) {}
@@ -390,20 +587,19 @@ struct PhoneLinkWeb: UIViewRepresentable {
                    (try? JSONSerialization.jsonObject(with: d)) != nil {
                     Store.dev = s
                     Store.pendingCode = ""
+                    c.removeAllUserScripts()            // a reloaded page must get the new pairing
+                    c.addUserScript(PhoneLinkWeb.devScript())
                 }
             case "clearDev":
-                Store.dev = nil
-            case "changePC":
-                DispatchQueue.main.async { self.parent.onForget() }
+                c.removeAllUserScripts()
+                Task { @MainActor in self.parent.model.deviceRejected() }
+            case "changePC", "signOut":
+                Task { @MainActor in self.parent.model.signOut() }
+            case "lost":
+                Task { @MainActor in self.parent.model.recheck() }
             case "orient":
                 let portrait = (m.body as? String) == "portrait"
                 DispatchQueue.main.async { Orientation.set(portrait: portrait) }
-            case "openURL":
-                // only Google's own sign-in pages may be opened
-                if let s = m.body as? String, let u = URL(string: s), u.scheme == "https",
-                   let h = u.host, h == "google.com" || h.hasSuffix(".google.com") {
-                    DispatchQueue.main.async { UIApplication.shared.open(u) }
-                }
             default: break
             }
         }
@@ -435,15 +631,7 @@ struct PhoneLinkWeb: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            let html = """
-            <body style="background:#0f0f0e;color:#e9e6dc;font-family:-apple-system;padding:40px 30px">
-            <div style="font:700 11px ui-monospace,Menlo;letter-spacing:.15em;color:#ffb000">NO LINK</div>
-            <h2 style="margin:8px 0">Connection dropped</h2>
-            <p style="color:#8a867a">Check that PhoneLink is running on your PC and that it has internet.</p>
-            <button style="font:700 13px ui-monospace,Menlo;letter-spacing:.12em;padding:13px 22px;border:0;border-radius:5px;background:#ffb000;color:#000" onclick="webkit.messageHandlers.changePC.postMessage(1)">SCAN A NEW QR</button>
-            </body>
-            """
-            webView.loadHTMLString(html, baseURL: nil)
+            Task { @MainActor in self.parent.model.pageFailed() }
         }
     }
 }

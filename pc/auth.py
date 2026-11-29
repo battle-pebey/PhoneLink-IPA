@@ -1,11 +1,9 @@
-"""Proving an email address is real: a code sent by email, or Google sign-in (device flow).
-Both need the PC owner's own settings (SETUP tab). Nothing secret is built into the program."""
-import base64, json, re, secrets, smtplib, ssl, threading, time, urllib.error, urllib.parse, urllib.request
+"""Proving an email address is real with a code sent by email.
+Needs the PC owner's own mail settings (SETUP tab). Nothing secret is built into the program."""
+import re, secrets, smtplib, ssl, threading, time
 from email.message import EmailMessage
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
-GOOGLE_DEVICE = "https://oauth2.googleapis.com/device/code"
-GOOGLE_TOKEN = "https://oauth2.googleapis.com/token"
 
 
 def is_email(s):
@@ -13,8 +11,7 @@ def is_email(s):
 
 
 def methods(settings):
-    return {"email": bool(settings.get("mail_user") and settings.get("mail_password")),
-            "google": bool(settings.get("google_client_id") and settings.get("google_client_secret"))}
+    return {"email": bool(settings.get("mail_user") and settings.get("mail_password"))}
 
 
 def send_mail(settings, to, subject, text):
@@ -71,64 +68,3 @@ class Codes:
                 self.pending.pop(device)
                 return None, "expired"
             return None, "badcode"
-
-
-def _post(url, data):
-    req = urllib.request.Request(url, data=urllib.parse.urlencode(data).encode())
-    try:
-        with urllib.request.urlopen(req, timeout=15) as r:
-            return json.load(r)
-    except urllib.error.HTTPError as e:
-        try:
-            return json.load(e)
-        except ValueError:
-            return {"error": f"HTTP {e.code}"}
-
-
-def google_start(settings):
-    j = _post(GOOGLE_DEVICE, {"client_id": settings["google_client_id"], "scope": "openid email"})
-    if "device_code" not in j:
-        raise RuntimeError(str(j.get("error_description") or j.get("error") or j.get("error_code") or "no code"))
-    url = str(j.get("verification_url") or j.get("verification_uri") or "")
-    parts = urllib.parse.urlsplit(url)
-    host = parts.hostname or ""
-    if parts.scheme != "https" or not (host == "google.com" or host.endswith(".google.com")):
-        raise RuntimeError("unexpected sign-in address")
-    j["verification_url"] = url
-    return j
-
-
-def google_email(id_token, client_id):
-    """Read the email from an ID token received directly from Google's token address over HTTPS."""
-    body = id_token.split(".")[1]
-    c = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-    if (c.get("aud") != client_id or c.get("iss") not in ("https://accounts.google.com", "accounts.google.com")
-            or c.get("exp", 0) < time.time() or c.get("email_verified") not in (True, "true")
-            or not is_email(str(c.get("email", "")))):
-        raise RuntimeError("Google did not return a verified email")
-    return c["email"].lower()
-
-
-def google_wait(settings, start, still_wanted):
-    """Block until the person approves. Returns the verified email, or None if replaced by a newer attempt."""
-    interval = max(1, int(start.get("interval", 5)))
-    end = time.time() + min(1800, int(start.get("expires_in", 600)))
-    while time.time() < end:
-        time.sleep(interval)
-        if not still_wanted():
-            return None
-        try:
-            j = _post(GOOGLE_TOKEN, {"client_id": settings["google_client_id"],
-                                     "client_secret": settings["google_client_secret"],
-                                     "device_code": start["device_code"],
-                                     "grant_type": "urn:ietf:params:oauth:grant-type:device_code"})
-        except OSError:
-            continue        # network hiccup: keep waiting
-        if "id_token" in j:
-            return google_email(j["id_token"], settings["google_client_id"])
-        err = j.get("error")
-        if err == "slow_down":
-            interval += 5
-        elif err != "authorization_pending":
-            raise RuntimeError(str(j.get("error_description") or err))
-    raise RuntimeError("the code expired")

@@ -101,6 +101,19 @@ class Accounts:
             self.save()
             return True
 
+    def add_linked(self, email):
+        """List the PC's own account so it can be seen and blocked. Returns False if blocked."""
+        with self.lock:
+            user = self.users.setdefault(email.lower(), {"name": email.lower(), "blocked": False,
+                                                        "added": time.time(), "last_seen": time.time()})
+            if user["blocked"]:
+                return False
+            try:
+                self.save()
+            except OSError:
+                pass
+            return True
+
     def touch(self, name):
         with self.lock:
             user = self.users.get(name.lower())

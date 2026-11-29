@@ -6,6 +6,10 @@ jobs:
     defaults: { run: { working-directory: ios } }
     steps:
       - uses: actions/checkout@v4
+      - name: iPhone and PC must derive the same account keys
+        run: |
+          swiftc PhoneLink/Account.swift ../tests/swift/main.swift -o "$RUNNER_TEMP/keys"
+          "$RUNNER_TEMP/keys"
       - run: brew install xcodegen
       - run: xcodegen generate
       - run: |
@@ -31,7 +35,9 @@ jobs:
           VGAMEPAD_SKIP_VIGEMBUS_INSTALL: "true"   # no driver installer pop-up on the build machine
       - run: python ../tests/test_signin.py
         timeout-minutes: 3
-      - run: python ../tests/test_email_google.py
+      - run: python ../tests/test_email_ai.py
+        timeout-minutes: 3
+      - run: python ../tests/test_account.py
         timeout-minutes: 3
       - run: python -m PyInstaller --noconfirm PhoneLink.spec
       - uses: actions/upload-artifact@v4

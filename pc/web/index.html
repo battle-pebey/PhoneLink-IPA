@@ -98,9 +98,10 @@ input[type=range]{width:86px;accent-color:var(--amber)}
 /* ---- portrait (TV tab) ---- */
 #app.port{flex-direction:column}
 #app.port #rail{width:auto;flex:0 0 auto;flex-direction:row;border-right:0;border-bottom:1px solid var(--line);margin:0 0 8px;padding:0 0 8px}
-#app.port #logo,#app.port #hapbtn,#app.port #acct,#app.port .grow,#app.port #pill{display:none}
+#app.port #logo,#app.port #hapbtn,#app.port .grow,#app.port #pill{display:none}
 #app.port .nav{flex:1;height:36px;padding:0;align-items:center}
 #app.port main{min-height:0}
+#app.port #acct{flex:1;height:36px;margin:0}#app.port #acct small{display:none}
 #app.port #tv.on{display:flex;flex-direction:column}
 #app.port .tvg:nth-child(1){flex:4}#app.port .tvg:nth-child(2){flex:4}#app.port .tvg:nth-child(3){flex:3;grid-template-columns:1fr 1fr}
 #app.port .key{font-size:13px}
@@ -124,9 +125,11 @@ input[type=range]{width:86px;accent-color:var(--amber)}
 #login .line{display:flex;gap:8px}#login button{height:38px;flex:1}
 #lmsg{min-height:15px;font-family:var(--mono);font-size:11px;color:var(--amber)}
 #login{overflow-y:auto;touch-action:pan-y}
-#login .line{flex:0 0 auto}#gcode{font:700 26px var(--mono);letter-spacing:.2em;-webkit-user-select:text;user-select:text}
-#glink{color:var(--amber);-webkit-user-select:text;user-select:text;word-break:break-all}
-#acct{font-family:var(--mono);font-size:9px;height:auto;padding:4px 2px;border:0;background:none;color:var(--dim);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#login .line{flex:0 0 auto}
+#acct{flex:0 0 auto;display:flex;flex-direction:column;gap:2px;padding:4px 2px;min-width:0;border:1px solid var(--line);border-radius:5px;background:var(--panel);color:var(--ink);font:700 9px var(--mono);letter-spacing:.04em;align-items:center;justify-content:center}
+#acct small{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400;color:var(--dim)}
+#acct.sure{border-color:var(--amber);color:var(--amber)}
+#acct.hide{display:none}
 </style></head><body>
 <div id="app">
 <nav id="rail">
@@ -138,7 +141,7 @@ input[type=range]{width:86px;accent-color:var(--amber)}
  <button class="nav" data-v="ai"><b>05</b><span>AI</span></button>
  <div class="grow"></div>
  <button class="nav tog on" id="hapbtn"><b>HAPTIC</b><span id="hapv">ON</span></button>
- <button id="acct" class="hide"></button>
+ <button id="acct" class="hide"><small id="acctn"></small><span id="acctb">SIGN OUT</span></button>
  <div id="pill"><i></i><span id="ptxt">NO LINK</span><small id="pc"></small></div>
 </nav>
 <main>
@@ -196,8 +199,6 @@ input[type=range]{width:86px;accent-color:var(--amber)}
  <div class="line"><input id="luser" maxlength="254" placeholder="Name" autocapitalize="off" autocorrect="off" autocomplete="username"><input id="lpass" type="password" maxlength="128" placeholder="Password (6+)" autocomplete="current-password"></div>
  <div class="line" id="lbtns"><button class="mini go" id="lin">SIGN IN</button><button class="mini" id="lnew">CREATE ACCOUNT</button></div>
  <div class="line hide" id="vrow"><input id="vcode" inputmode="numeric" maxlength="6" placeholder="6-digit code from your email" autocomplete="one-time-code"><button class="mini go" id="vbtn" style="flex:0 0 110px">VERIFY</button></div>
- <div class="line hide" id="grow"><button class="mini" id="gbtn">SIGN IN WITH GOOGLE</button></div>
- <div class="hide" id="gbox"><p>Open <a id="glink" target="_blank" rel="noopener"></a> on any device and enter this code:</p><div id="gcode"></div><div class="line"><button class="mini go" id="gopen">OPEN GOOGLE</button></div></div>
  <p id="lnote"></p>
  <p>The owner of this PC can see when you connect, your email or account name, your device name and what you ask the AI.</p>
 </div>
@@ -212,7 +213,7 @@ input[type=range]{width:86px;accent-color:var(--amber)}
    <button id="pairbtn" style="margin-top:12px;width:100%">PAIR</button>
   </div>
   <button id="connbtn" class="hide">CONNECT</button>
-  <button id="chpc" class="alt hide">SCAN A NEW QR</button>
+  <button id="chpc" class="alt hide">CHANGE PC</button>
  </div>
  <div id="credit"><font size="1">Steering wheel the application direccio Icon by Icons8 on <a href="https://icon-icons.com/authors/10-icons8" target="_blank" rel="noopener">Icon-Icons.com</a></font></div>
 </div>
@@ -242,8 +243,8 @@ function avg(ts){let x=0,y=0;for(const t of ts){const p=P(t);x+=p.x;y+=p.y}retur
 
 /* ---------- pairing + connection ---------- */
 let dev=null;
-try{dev=window.__PL_DEV||JSON.parse(localStorage.getItem('pl_dev')||'null')}catch(_){}
-let ws,authed=false,retry=null,gotAuthFail=false;
+try{dev=window.__PL_DEV!==undefined?window.__PL_DEV:JSON.parse(localStorage.getItem('pl_dev')||'null')}catch(_){}
+let ws,authed=false,retry=null,gotAuthFail=false,drops=0;
 function setPill(kind,txt,sub){$('pill').className=kind;$('ptxt').textContent=txt;$('pc').textContent=sub||''}
 function showGate(msg,title,sub){
   $('gate').classList.remove('hide');$('gmsg').textContent=msg||'';
@@ -278,23 +279,23 @@ function conn(){
   setPill('wait','LINKING');
   ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws?id=${encodeURIComponent(dev.id)}&token=${encodeURIComponent(dev.token)}`);
   ws.binaryType='blob';gotAuthFail=false;
-  ws.onclose=()=>{if(loginTimer)loginDone('Lost the connection to the PC while checking. Try again.');authed=false;user=null;latest=null;aiBusy(false);if(gotAuthFail)return;setPill('','OFFLINE');retry=setTimeout(conn,1500)};
+  ws.onclose=()=>{if(loginTimer)loginDone('Lost the connection to the PC while checking. Try again.');authed=false;user=null;latest=null;aiBusy(false);if(gotAuthFail)return;setPill('','OFFLINE');if(NATIVE&&++drops%3===0)nativeMsg('lost',1);retry=setTimeout(conn,1500)};
   ws.onmessage=async e=>{
     if(typeof e.data==='string'){
       const m=JSON.parse(e.data);
       if(m.t==='auth'){
-        if(m.ok){authed=true;setPill('ok','PAIRED',m.pc);showMethods(m.methods||{});setUser(m.user);
-          if(m.pending){$('luser').value=m.pending;showCode(true)}if(m.google)showGoogle(m.google)}
+        if(m.ok){authed=true;drops=0;setPill('ok','PAIRED',m.pc);showMethods(m.methods||{});setUser(m.user);
+          if(m.linked&&!m.user)$('lmsg').textContent='Your account is blocked on this PC.';
+          if(m.pending){$('luser').value=m.pending;showCode(true)}}
         else{gotAuthFail=true;authed=false;
-          if(m.why==='unknown'){try{localStorage.removeItem('pl_dev')}catch(_){}dev=null;if(NATIVE)nativeMsg('clearDev',1);setPill('','NOT PAIRED');showGate('This phone was removed on the PC.')}
+          if(m.why==='unknown'){const linked=dev&&dev.linked;try{localStorage.removeItem('pl_dev')}catch(_){}dev=null;if(NATIVE)nativeMsg('clearDev',1);setPill('','NOT PAIRED');showGate(linked?'Signing in again...':'This phone was removed on the PC.')}
           else{setPill('','BLOCKED');showGate('Blocked on the PC.','Blocked','Allow this phone in the PhoneLink window on your PC.');retry=setTimeout(conn,4000)}}
       }else if(m.t==='rumble')onRumble(m);
-      else if(m.t==='google'){loginDone('Waiting for you to approve in Google...');showGoogle(m)}
       else if(m.t==='login'){
         loginDone('');
         if(m.why==='code_sent'){showCode(true);$('lmsg').textContent='We sent a code to '+m.email+'. Check spam too.'}
-        else if(m.ok){$('lpass').value='';$('vcode').value='';showCode(false);$('gbox').classList.add('hide');document.activeElement.blur();setUser(m.user)}
-        else $('lmsg').textContent={wrong:'Wrong name or password.',taken:'That name is taken.',blocked:'This account is blocked on the PC.',locked:'Too many tries. Wait a minute.',badname:'Name: 2-20 letters, numbers, _ . -',badpass:'Password needs at least 6 characters.',error:'PC error: '+m.detail,google:'Google sign-in failed: '+m.detail,bademail:'Enter a real email address.',unverified:'This account has no verified email. Tap Create account.',use_google:'Use Sign in with Google to create an account.',wait:'Wait a minute before asking for another code.',mailfail:'The PC could not send the email. Check SETUP on the PC.',badcode:'Wrong code.',expired:'The code expired. Tap Create account again.'}[m.why]||'Could not sign in.';
+        else if(m.ok){$('lpass').value='';$('vcode').value='';showCode(false);document.activeElement.blur();setUser(m.user)}
+        else $('lmsg').textContent={wrong:'Wrong name or password.',taken:'That name is taken.',blocked:'This account is blocked on the PC.',locked:'Too many tries. Wait a minute.',badname:'Name: 2-20 letters, numbers, _ . -',badpass:'Password needs at least 6 characters.',error:'PC error: '+m.detail,bademail:'Enter a real email address.',unverified:'This account has no verified email. Tap Create account.',wait:'Wait a minute before asking for another code.',mailfail:'The PC could not send the email. Check SETUP on the PC.',badcode:'Wrong code.',expired:'The code expired. Tap Create account again.'}[m.why]||'Could not sign in.';
       }else if(m.t==='logged_out')setUser(null);
       else if(m.t==='ai')showPlan(m);
       else if(m.t==='ai_done'){aiBusy(false);aiLine(m.ok?'Done.':'Stopped before finishing.')}
@@ -328,36 +329,39 @@ function loginDone(msg){clearTimeout(loginTimer);loginTimer=null;$('lmsg').textC
 function setUser(u){
   user=u||null;
   $('login').classList.toggle('hide',!!user);
-  $('acct').classList.toggle('hide',!user);$('acct').textContent=user?user+' \u00b7 sign out':'';
+  const linked=!!(dev&&dev.linked);   // signed in to the PC's account from the app
+  $('acct').classList.toggle('hide',!user&&!linked);$('acctn').textContent=user||'';disarm();
   if(user&&curView==='screenview')send({t:'screen',on:true});
 }
 let verifyOn=false;
 function showMethods(x){
-  verifyOn=!!(x.email||x.google);
+  verifyOn=!!x.email;
   $('luser').placeholder=verifyOn?'Email':'Name';$('luser').type=verifyOn?'email':'text';
-  $('lnew').classList.toggle('hide',verifyOn&&!x.email);
-  $('grow').classList.toggle('hide',!x.google);
-  $('lnote').textContent=verifyOn?'':'Email and Google sign-in are not set up on this PC yet (PhoneLink > SETUP).';
-  showCode(false);$('gbox').classList.add('hide');
+  $('lnote').textContent=verifyOn?'':'Email codes are not set up on this PC yet (PhoneLink > SETUP).';
+  showCode(false);
 }
 function showCode(on){$('vrow').classList.toggle('hide',!on)}
-function showGoogle(g){
-  $('gbox').classList.remove('hide');$('gcode').textContent=g.code;$('glink').textContent=g.url;$('glink').href=g.url;
-  $('gopen').onclick=()=>{if(NATIVE)nativeMsg('openURL',g.url);else window.open(g.url,'_blank','noopener')};
-}
 function ask(msg,wait){
   if(!authed||ws.readyState!==1){$('lmsg').textContent='Not connected to the PC. Check PhoneLink is open there, then try again.';return}
   loginDone(wait);send(msg);
   loginTimer=setTimeout(()=>loginDone('The PC did not answer. Restart PhoneLink on the PC and on the phone.'),30000);
 }
 $('vbtn').onclick=()=>{const c=$('vcode').value.trim();if(c.length<6){$('lmsg').textContent='Enter the 6-digit code.';return}ask({t:'verify',code:c},'Checking...')};
-$('gbtn').onclick=()=>ask({t:'google'},'Asking Google...');
 const signIn=create=>{const u=$('luser').value.trim(),p=$('lpass').value;
   if(!u||!p){$('lmsg').textContent=verifyOn?'Enter your email and a password.':'Enter a name and password.';return}
   ask({t:'login',u,p,new:create},create&&verifyOn?'Sending your code...':'Checking...')};
 $('lin').onclick=()=>signIn(false);$('lnew').onclick=()=>signIn(true);
 $('lpass').onkeydown=e=>{if(e.key==='Enter')signIn(false)};
-$('acct').onclick=()=>{send({t:'logout'});$('lmsg').textContent=''};
+let armed=null;
+function disarm(){clearTimeout(armed);armed=null;$('acct').classList.remove('sure');$('acctb').textContent='SIGN OUT'}
+$('acct').onclick=()=>{
+  if(!armed){$('acct').classList.add('sure');$('acctb').textContent='SURE?';armed=setTimeout(disarm,3000);return}  // you stay signed in unless you mean it
+  disarm();send({t:'logout'});$('lmsg').textContent='';
+  if(dev&&dev.linked){     // forget this phone, then let the app forget the password key
+    clearTimeout(retry);gotAuthFail=true;dev=null;try{localStorage.removeItem('pl_dev')}catch(_){}
+    setTimeout(()=>nativeMsg('signOut',1),300);
+  }
+};
 
 /* ---------- AI ---------- */
 function aiBusy(on){$('aisend').disabled=on}
