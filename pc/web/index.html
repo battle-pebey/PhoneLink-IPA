@@ -259,7 +259,7 @@ function conn(){
   setPill('wait','LINKING');
   ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws?id=${encodeURIComponent(dev.id)}&token=${encodeURIComponent(dev.token)}`);
   ws.binaryType='blob';gotAuthFail=false;
-  ws.onclose=()=>{authed=false;user=null;latest=null;aiBusy(false);if(gotAuthFail)return;setPill('','OFFLINE');retry=setTimeout(conn,1500)};
+  ws.onclose=()=>{if(loginTimer)loginDone('Lost the connection to the PC while checking. Try again.');authed=false;user=null;latest=null;aiBusy(false);if(gotAuthFail)return;setPill('','OFFLINE');retry=setTimeout(conn,1500)};
   ws.onmessage=async e=>{
     if(typeof e.data==='string'){
       const m=JSON.parse(e.data);
@@ -270,8 +270,9 @@ function conn(){
           else{setPill('','BLOCKED');showGate('Blocked on the PC.','Blocked','Allow this phone in the PhoneLink window on your PC.');retry=setTimeout(conn,4000)}}
       }else if(m.t==='rumble')onRumble(m);
       else if(m.t==='login'){
+        loginDone('');
         if(m.ok){$('lpass').value='';document.activeElement.blur();setUser(m.user)}
-        else $('lmsg').textContent={wrong:'Wrong name or password.',taken:'That name is taken.',blocked:'This account is blocked on the PC.',locked:'Too many tries. Wait a minute.',badname:'Name: 2-20 letters, numbers, _ . -',badpass:'Password needs at least 6 characters.'}[m.why]||'Could not sign in.';
+        else $('lmsg').textContent={wrong:'Wrong name or password.',taken:'That name is taken.',blocked:'This account is blocked on the PC.',locked:'Too many tries. Wait a minute.',badname:'Name: 2-20 letters, numbers, _ . -',badpass:'Password needs at least 6 characters.',error:'PC error: '+m.detail}[m.why]||'Could not sign in.';
       }else if(m.t==='logged_out')setUser(null);
       else if(m.t==='ai')showPlan(m);
       else if(m.t==='ai_done'){aiBusy(false);aiLine(m.ok?'Done.':'Stopped before finishing.')}
@@ -300,7 +301,8 @@ setInterval(()=>{$('fps').textContent=curView==='screenview'?frames+' FPS':'-- F
 const send=o=>{if(authed&&ws.readyState===1)ws.send(JSON.stringify(o))};
 
 /* ---------- account ---------- */
-let user=null;
+let user=null,loginTimer=null;
+function loginDone(msg){clearTimeout(loginTimer);loginTimer=null;$('lmsg').textContent=msg}
 function setUser(u){
   user=u||null;
   $('login').classList.toggle('hide',!!user);
@@ -309,7 +311,9 @@ function setUser(u){
 }
 const signIn=create=>{const u=$('luser').value.trim(),p=$('lpass').value;
   if(!u||!p){$('lmsg').textContent='Enter a name and password.';return}
-  $('lmsg').textContent='Checking...';send({t:'login',u,p,new:create})};
+  if(!authed||ws.readyState!==1){$('lmsg').textContent='Not connected to the PC. Check PhoneLink is open there, then try again.';return}
+  loginDone('Checking...');send({t:'login',u,p,new:create});
+  loginTimer=setTimeout(()=>loginDone('The PC did not answer. Restart PhoneLink on the PC and on the phone.'),10000)};
 $('lin').onclick=()=>signIn(false);$('lnew').onclick=()=>signIn(true);
 $('lpass').onkeydown=e=>{if(e.key==='Enter')signIn(false)};
 $('acct').onclick=()=>{send({t:'logout'});$('lmsg').textContent=''};

@@ -84,7 +84,10 @@ class Accounts:
             user = self.users.get(name.lower())
             if user:
                 user["last_seen"] = time.time()
-                self.save()
+                try:
+                    self.save()
+                except OSError:
+                    pass    # only the "last seen" time is lost; never drop the connection for it
 
     def set_blocked(self, name, blocked):
         with self.lock:

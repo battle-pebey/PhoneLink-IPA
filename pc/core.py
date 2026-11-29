@@ -686,16 +686,21 @@ def make_app(S):
                     m = json.loads(msg.data)
                     t = m.get("t")
                     if t == "login":
-                        ok, info = await asyncio.get_running_loop().run_in_executor(
-                            None, S.accounts.sign_in, str(m.get("u", ""))[:40], str(m.get("p", ""))[:200],
-                            bool(m.get("new")), did)
-                        if ok:
-                            S.sign_in(did, ws, info)
-                            S.accounts.log(info, device, "created account" if m.get("new") else "signed in")
-                            await ws.send_json({"t": "login", "ok": True, "user": info})
-                        else:
-                            S.accounts.log(str(m.get("u", ""))[:20], device, "sign-in failed: " + info)
-                            await ws.send_json({"t": "login", "ok": False, "why": info})
+                        try:
+                            ok, info = await asyncio.get_running_loop().run_in_executor(
+                                None, S.accounts.sign_in, str(m.get("u", ""))[:40], str(m.get("p", ""))[:200],
+                                bool(m.get("new")), did)
+                            if ok:
+                                S.sign_in(did, ws, info)
+                                S.accounts.log(info, device, "created account" if m.get("new") else "signed in")
+                                await ws.send_json({"t": "login", "ok": True, "user": info})
+                            else:
+                                S.accounts.log(str(m.get("u", ""))[:20], device, "sign-in failed: " + info)
+                                await ws.send_json({"t": "login", "ok": False, "why": info})
+                        except Exception as e:      # tell the phone instead of leaving it waiting
+                            why = f"{type(e).__name__}: {e}"[:200]
+                            S.accounts.log(None, device, "sign-in error: " + why)
+                            await ws.send_json({"t": "login", "ok": False, "why": "error", "detail": why})
                         continue
                     if not me():
                         continue            # nothing controls the PC without a signed-in account
