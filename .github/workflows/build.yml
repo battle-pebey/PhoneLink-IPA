@@ -10,6 +10,11 @@ jobs:
         run: |
           swiftc PhoneLink/Account.swift ../tests/swift/main.swift -o "$RUNNER_TEMP/keys"
           "$RUNNER_TEMP/keys"
+      - name: USB link, real iPhone code against real PC code
+        timeout-minutes: 3
+        run: |
+          swiftc PhoneLink/USBBridge.swift ../tests/swift/usb/main.swift -o "$RUNNER_TEMP/usbbridge"
+          python3 ../tests/usb_swift.py "$RUNNER_TEMP/usbbridge"
       - run: brew install xcodegen
       - run: xcodegen generate
       - run: |
@@ -38,6 +43,8 @@ jobs:
       - run: python ../tests/test_email_ai.py
         timeout-minutes: 3
       - run: python ../tests/test_account.py
+        timeout-minutes: 3
+      - run: python ../tests/test_usb.py
         timeout-minutes: 3
       - run: python -m PyInstaller --noconfirm PhoneLink.spec
       - uses: actions/upload-artifact@v4

@@ -3,7 +3,7 @@ import asyncio, ctypes, datetime, hashlib, hmac, io, ipaddress, json, os, re, se
 import urllib.request, webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from aiohttp import web, WSMsgType
-import accounts, ai, auth, link
+import accounts, ai, auth, link, usb
 
 HTTPS_PORT, HTTP_PORT = 8443, 8080
 IS_WIN = sys.platform == "win32"
@@ -380,6 +380,7 @@ class State:
         self.codes = auth.Codes()
         self.nonces = {}      # used account-link nonces -> expiry
         self.publish_now = threading.Event()
+        self.usb = None
         self.remote_url, self.remote_status = "", "Off"
         self.tunnel_proc = None
         self.publish_ok = None
@@ -1113,3 +1114,5 @@ def start(S):
     _S = S
     for target in (serve_forever, tunnel_loop, publisher_loop):
         threading.Thread(target=target, args=(S,), daemon=True).start()
+    S.usb = usb.Bridge(HTTPS_PORT)
+    S.usb.start()

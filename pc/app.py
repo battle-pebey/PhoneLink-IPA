@@ -126,11 +126,10 @@ class App(tk.Tk):
         self.remote_lbl = self.label(row, font=(MONO, 9), wraplength=340, anchor="w"); self.remote_lbl.pack(side="left", padx=14)
 
         f = self.section(connect, "", "No Wi-Fi? Use the cable")
-        self.label(f, "Plug the iPhone in by USB and turn on Personal Hotspot on it. Needs the Apple Devices app "
-                   "(or iTunes) on this PC. If Windows asks about the firewall, allow Private and Public.",
+        self.label(f, "Plug the iPhone in by USB and open PhoneLink on it. No hotspot or internet needed. "
+                   "This PC needs iTunes or the Apple Devices app.",
                    wraplength=490, anchor="w").pack(anchor="w")
         self.usb_lbl = self.label(f, font=(MONO, 9, "bold"), anchor="w"); self.usb_lbl.pack(anchor="w", pady=(4, 0))
-        self._usb_checked = 0
 
         f = self.section(connect, "03", "Devices")
         self.tree = self.table(f, (("name", "DEVICE", 180), ("state", "STATUS", 90), ("user", "ACCOUNT", 110), ("seen", "LAST SEEN", 120)), 3)
@@ -435,11 +434,12 @@ class App(tk.Tk):
         line = S.remote_status + ("\n" + S.remote_url.replace("https://", "") if S.remote_url else "")
         self.remote_lbl.config(text=line, fg=GREEN if S.remote_url else DIM)
 
-        if time.time() - self._usb_checked > 3:
-            self._usb_checked = time.time()
-            usb = any(ip.startswith("172.20.10.") for ip in core.all_ips())
-            self.usb_lbl.config(text="CABLE NETWORK: CONNECTED" if usb else "CABLE NETWORK: NOT DETECTED",
-                                fg=GREEN if usb else DIM)
+        text, color = {"ok": ("USB: CONNECTED", GREEN),
+                       "noapp": ("USB: IPHONE FOUND. OPEN PHONELINK ON IT AND TAP TRUST", AMBER),
+                       "nophone": ("USB: NO IPHONE PLUGGED IN", DIM),
+                       "noapple": ("USB: INSTALL ITUNES OR APPLE DEVICES, THEN OPEN IT", AMBER)
+                       }[S.usb.state if S.usb else "nophone"]
+        self.usb_lbl.config(text=text, fg=color)
 
         self._fill(self.tree, [(did, (name, "BLOCKED" if not allowed else ("ONLINE" if onl else "OFFLINE"),
                                       S.user_of(did), "now" if onl else when(seen)))

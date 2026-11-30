@@ -64,7 +64,7 @@ enum Store {
 func isPrivateHost(_ h: String) -> Bool {
     let p = h.split(separator: ".").compactMap { Int($0) }
     guard p.count == 4 else { return false }
-    return p[0] == 10 || (p[0] == 192 && p[1] == 168) || (p[0] == 172 && (16...31).contains(p[1])) || (p[0] == 169 && p[1] == 254)
+    return p[0] == 127 || p[0] == 10 || (p[0] == 192 && p[1] == 168) || (p[0] == 172 && (16...31).contains(p[1])) || (p[0] == 169 && p[1] == 254)
 }
 
 /// Accepts the PC's self-made certificate, but only for a private home-network address.
@@ -112,46 +112,24 @@ enum Finder {
         } catch { return false }
     }
 
-    /// With Personal Hotspot on, this phone is 172.20.10.1.
-    static var hotspotOn: Bool {
-        var list: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&list) == 0 else { return false }
-        defer { freeifaddrs(list) }
-        var item = list
-        while let i = item {
-            if let a = i.pointee.ifa_addr, a.pointee.sa_family == UInt8(AF_INET) {
-                var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                if getnameinfo(a, socklen_t(a.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0,
-                   String(cString: host) == "172.20.10.1" { return true }
-            }
-            item = i.pointee.ifa_next
-        }
-        return false
-    }
-
-    /// A PC plugged in by USB (no Wi-Fi or internet needed) gets one of the addresses 172.20.10.2-14.
+    /// A PC on the USB cable: no Wi-Fi, mobile data or internet needed.
     static func overCable() async -> URL? {
-        guard hotspotOn else { return nil }
-        return await withTaskGroup(of: URL?.self) { group in
-            for n in 2...14 {
-                group.addTask {
-                    guard let u = URL(string: "https://172.20.10.\(n):8443"), await reachable(u) else { return nil }
-                    return u
-                }
-            }
-            for await found in group {
-                if let found {
-                    group.cancelAll()
-                    return found
-                }
-            }
-            return nil
-        }
+        guard USBBridge.shared.attached, await reachable(USBBridge.url) else { return nil }
+        return USBBridge.url
     }
 
     /// Cable first, then the home Wi-Fi address (fast), then the internet address (works anywhere).
     static func find(room: String) async -> URL? {
         if let u = await overCable() { return u }
+        if let u = await overNetwork(room: room) { return u }
+        for _ in 0..<6 {        // give a cable that was just plugged in a moment to appear
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            if let u = await overCable() { return u }
+        }
+        return nil
+    }
+
+    private static func overNetwork(room: String) async -> URL? {
         guard let e = await endpoints(room: room) else { return nil }
         if let l = e.lan, let u = URL(string: l), await reachable(u) { return u }
         if let w = e.wan, !w.isEmpty, let u = URL(string: w), await reachable(u) { return u }
@@ -221,7 +199,7 @@ final class Model: ObservableObject {
         let base = await Finder.find(room: account ? Store.accountRoom : Store.room)
         guard mine == turn else { return .stale }
         guard let base else {
-            let cable = " No Wi-Fi? Plug into the PC and turn on Personal Hotspot."
+            let cable = " No Wi-Fi? Plug the phone into the PC with its USB cable and keep this app open."
             return .problem((account
                 ? "Can't find your PC. It must be on, with PhoneLink open and signed in to \(Store.email) with the same password."
                 : "Can't find your PC. Make sure PhoneLink is open on it.") + cable)
@@ -267,7 +245,7 @@ final class Model: ObservableObject {
         guard case .web(let url) = phase else { return }
         Task {
             // just plugged in: move to the cable, which is faster and uses no mobile data
-            if url.host?.hasPrefix("172.20.10.") != true, await Finder.overCable() != nil {
+            if url != USBBridge.url, await Finder.overCable() != nil {
                 if phase == .web(url) { connect() }
                 return
             }
@@ -275,6 +253,12 @@ final class Model: ObservableObject {
             if await Finder.reachable(url) { return }   // one slow reply is not enough to reload
             if phase == .web(url) { connect() }
         }
+    }
+
+    /// Plugging the cable in while connected another way moves the connection onto it.
+    func preferCable() async {
+        guard case .web(let url) = phase, url != USBBridge.url else { return }
+        if await Finder.overCable() != nil, phase == .web(url) { connect() }
     }
 
     func pageFailed() {
@@ -378,7 +362,7 @@ struct RootView: View {
             case .scan:
                 ScanScreen()
             case .finding:
-                MessageScreen(tag: "LINKING", title: "Looking for your PC", detail: "Checking home Wi-Fi, then the internet.", spinner: true, retry: false)
+                MessageScreen(tag: "LINKING", title: "Looking for your PC", detail: "Checking the USB cable, home Wi-Fi, then the internet.", spinner: true, retry: false)
             case .failed(let msg):
                 MessageScreen(tag: "NO LINK", title: "PC not found", detail: msg, spinner: false, retry: true)
             case .web(let url):
@@ -389,11 +373,22 @@ struct RootView: View {
         }
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true   // screen stays on while driving
+            USBBridge.shared.start()
             m.start()
         }
         .onOpenURL { m.handleLink($0) }
         .onChange(of: scenePhase) { p in
-            if p == .active { m.recheck() }
+            if p == .background { USBBridge.shared.stop() }   // iOS would freeze it anyway
+            if p == .active {
+                USBBridge.shared.start()
+                m.recheck()
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                await m.preferCable()
+            }
         }
     }
 }
