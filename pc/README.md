@@ -9,6 +9,16 @@ Phone = touchpad, PC screen, gyro steering wheel (virtual Xbox controller) for B
 
 Both stay signed in. The phone connects by itself whenever the PC is on, at home or away.
 
+## Without Wi-Fi (USB cable)
+1. Install the Apple Devices app (or iTunes) on the PC.
+2. Plug the iPhone in, tap **Trust** if asked.
+3. On the iPhone: Settings > Personal Hotspot > turn on **Allow Others to Join**.
+4. Open PhoneLink on both. The CONNECT tab shows `CABLE NETWORK: CONNECTED`.
+
+Your carrier must support Personal Hotspot and Mobile Data must be on. While the hotspot is on, a PC with no other
+connection uses your **mobile data** for everything it does, so turn it off afterwards. If the phone cannot find
+the PC, allow PhoneLink through Windows Firewall on **Public** networks too.
+
 ## Account
 There is no account server and no password reset. The two sides turn your email and password into the same secret
 key, so a typo on either side means they will not find each other: sign out and sign in again. Anyone who knows

@@ -112,8 +112,46 @@ enum Finder {
         } catch { return false }
     }
 
-    /// Home Wi-Fi address first (fast), internet address second (works anywhere).
+    /// With Personal Hotspot on, this phone is 172.20.10.1.
+    static var hotspotOn: Bool {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0 else { return false }
+        defer { freeifaddrs(list) }
+        var item = list
+        while let i = item {
+            if let a = i.pointee.ifa_addr, a.pointee.sa_family == UInt8(AF_INET) {
+                var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                if getnameinfo(a, socklen_t(a.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0,
+                   String(cString: host) == "172.20.10.1" { return true }
+            }
+            item = i.pointee.ifa_next
+        }
+        return false
+    }
+
+    /// A PC plugged in by USB (no Wi-Fi or internet needed) gets one of the addresses 172.20.10.2-14.
+    static func overCable() async -> URL? {
+        guard hotspotOn else { return nil }
+        return await withTaskGroup(of: URL?.self) { group in
+            for n in 2...14 {
+                group.addTask {
+                    guard let u = URL(string: "https://172.20.10.\(n):8443"), await reachable(u) else { return nil }
+                    return u
+                }
+            }
+            for await found in group {
+                if let found {
+                    group.cancelAll()
+                    return found
+                }
+            }
+            return nil
+        }
+    }
+
+    /// Cable first, then the home Wi-Fi address (fast), then the internet address (works anywhere).
     static func find(room: String) async -> URL? {
+        if let u = await overCable() { return u }
         guard let e = await endpoints(room: room) else { return nil }
         if let l = e.lan, let u = URL(string: l), await reachable(u) { return u }
         if let w = e.wan, !w.isEmpty, let u = URL(string: w), await reachable(u) { return u }
@@ -183,9 +221,10 @@ final class Model: ObservableObject {
         let base = await Finder.find(room: account ? Store.accountRoom : Store.room)
         guard mine == turn else { return .stale }
         guard let base else {
-            return .problem(account
-                ? "Can't find your PC. It must be on and online, with PhoneLink open and signed in to \(Store.email) with the same password."
-                : "Can't find your PC. Make sure PhoneLink is open on it and it has internet.")
+            let cable = " No Wi-Fi? Plug into the PC and turn on Personal Hotspot."
+            return .problem((account
+                ? "Can't find your PC. It must be on, with PhoneLink open and signed in to \(Store.email) with the same password."
+                : "Can't find your PC. Make sure PhoneLink is open on it.") + cable)
         }
         if account, Store.dev == nil {
             let result = await Finder.link(base, key: Store.accountKey)
@@ -227,6 +266,11 @@ final class Model: ObservableObject {
     func recheck() {
         guard case .web(let url) = phase else { return }
         Task {
+            // just plugged in: move to the cable, which is faster and uses no mobile data
+            if url.host?.hasPrefix("172.20.10.") != true, await Finder.overCable() != nil {
+                if phase == .web(url) { connect() }
+                return
+            }
             if await Finder.reachable(url) { return }
             if await Finder.reachable(url) { return }   // one slow reply is not enough to reload
             if phase == .web(url) { connect() }
