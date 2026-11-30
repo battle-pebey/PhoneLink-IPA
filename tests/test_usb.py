@@ -4,7 +4,7 @@ import asyncio, os, secrets, socket, sys, tempfile, threading, time
 os.environ["APPDATA"] = os.environ["HOME"] = tempfile.mkdtemp()
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pc"))
 sys.path.insert(0, os.path.dirname(__file__))
-import core, link, usb
+import core, link, usblink
 from fakemux import FakeMux, _pipe
 from aiohttp import ClientSession
 
@@ -55,8 +55,8 @@ async def main():
     await until(lambda: S.running, f"server did not start: {S.error}")
     assert S.account_begin("sam@example.com", "long password 1") == "ok"
 
-    assert usb.list_devices(mux.addr) == [7], "Wi-Fi devices must be ignored"
-    bridge = usb.Bridge(core.HTTPS_PORT, mux.addr)
+    assert usblink.list_devices(mux.addr) == [7], "Wi-Fi devices must be ignored"
+    bridge = usblink.Bridge(core.HTTPS_PORT, mux.addr)
     bridge.start()
     await until(lambda: bridge.state == "noapp", bridge.state)
     FakePhone()
@@ -79,7 +79,7 @@ async def main():
             assert len(sizes) == 1 and sizes.pop() > 5000
     mux.devices = []
     await until(lambda: bridge.state == "nophone", bridge.state)
-    other = usb.Bridge(core.HTTPS_PORT, ("127.0.0.1", 1))
+    other = usblink.Bridge(core.HTTPS_PORT, ("127.0.0.1", 1))
     other.start()
     await until(lambda: other.state == "noapple", other.state)
     print("USB link OK")

@@ -3,7 +3,7 @@ from PyInstaller.utils.hooks import collect_all
 
 datas = [('web', 'web')]
 binaries = []
-hiddenimports = ['mss', 'mss.windows', 'accounts', 'ai', 'auth', 'link', 'startup', 'usb']
+hiddenimports = ['mss', 'mss.windows', 'accounts', 'ai', 'auth', 'link', 'startup', 'usblink']
 tmp_ret = collect_all('vgamepad')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 tmp_ret = collect_all('qrcode')

@@ -3,7 +3,7 @@ import hashlib, os, socket, socketserver, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pc"))
 sys.path.insert(0, os.path.dirname(__file__))
-import usb
+import usblink
 from fakemux import FakeMux
 
 BLOB = os.urandom(3_000_000)
@@ -42,7 +42,7 @@ def wait(bridge, state):
 server = Server(("127.0.0.1", 0), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 mux = FakeMux()
-bridge = usb.Bridge(server.server_address[1], mux.addr)
+bridge = usblink.Bridge(server.server_address[1], mux.addr)
 bridge.start()
 wait(bridge, "noapp")
 for attempt in ("first start", "app reopened"):

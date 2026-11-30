@@ -3,7 +3,7 @@ import asyncio, ctypes, datetime, hashlib, hmac, io, ipaddress, json, os, re, se
 import urllib.request, webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from aiohttp import web, WSMsgType
-import accounts, ai, auth, link, usb
+import accounts, ai, auth, link, usblink
 
 HTTPS_PORT, HTTP_PORT = 8443, 8080
 IS_WIN = sys.platform == "win32"
@@ -1114,5 +1114,5 @@ def start(S):
     _S = S
     for target in (serve_forever, tunnel_loop, publisher_loop):
         threading.Thread(target=target, args=(S,), daemon=True).start()
-    S.usb = usb.Bridge(HTTPS_PORT)
+    S.usb = usblink.Bridge(HTTPS_PORT)
     S.usb.start()

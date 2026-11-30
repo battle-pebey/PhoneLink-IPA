@@ -1,7 +1,7 @@
 import Foundation
 import Network
 
-/// Talk to the PC through the USB cable alone (the other half is pc/usb.py).
+/// Talk to the PC through the USB cable alone (the other half is pc/usblink.py).
 /// The PC can connect to this app over the cable, but not the other way round. So the PC leaves spare
 /// connections on `tunnelPort`, the app talks to `localPort` on itself, and the two are joined.
 /// Both ports only accept connections from the phone itself, which is also how the cable arrives.
